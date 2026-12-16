@@ -274,23 +274,26 @@ def _parcel_key(parsed: dict) -> str:
     courier = parsed["courier"].lower()
     if parsed.get("parcel_id"):
         return f"{courier}:{places.fold(parsed['parcel_id'])}"
+    if parsed.get("ids"):
+        return f"{courier}:id:{places.fold(parsed['ids'][0])}"
     if parsed.get("code"):
         return f"{courier}:code:{parsed['code']}"
     if parsed.get("auth_code"):
         return f"{courier}:auth:{parsed['auth_code']}"
-    basis = f"{parsed['courier']}|{parsed.get('sender') or ''}|{parsed.get('locker') or ''}|{parsed.get('address') or ''}"
+    basis = f"{parsed['courier']}|{parsed.get('mail_id') or ''}|{parsed.get('sender') or ''}|{parsed.get('locker') or ''}|{parsed.get('address') or ''}"
     return f"{courier}:{hashlib.sha1(places.fold(basis).encode()).hexdigest()[:10]}"
 
 
 def _find_match(parcels_map: dict, parsed: dict) -> tuple[str | None, dict | None]:
-    """The parcel a mail is about: by the courier's parcel id first (Z-BOX follow-up, waiting ->
-    ready, collected), then by code, then the only open parcel of that courier for a collected mail
-    or an opening code that follows a pay-first mail."""
+    """Match by shared parcel identifiers or codes, never merely by being the only open parcel."""
     direct = _parcel_key(parsed)
-    if direct in parcels_map:
-        return direct, parcels_map[direct]
     courier = parsed["courier"]
     ids = {places.fold(i) for i in [parsed.get("parcel_id"), *(parsed.get("ids") or [])] if i}
+    if (parsed.get("parcel_id") or parsed.get("code") or parsed.get("auth_code") or parsed.get("mail_id")) and direct in parcels_map:
+        rec = parcels_map[direct]
+        theirs = {places.fold(i) for i in [rec.get("parcel_id") or rec.get("tracking"), *(rec.get("ids") or [])] if i}
+        if not (ids and theirs and not (ids & theirs)):
+            return direct, rec
     for key, rec in parcels_map.items():
         if rec.get("courier") != courier:
             continue
@@ -300,22 +303,16 @@ def _find_match(parcels_map: dict, parsed: dict) -> tuple[str | None, dict | Non
     for key, rec in parcels_map.items():
         if rec.get("courier") != courier:
             continue
+        theirs = {places.fold(i) for i in [rec.get("parcel_id") or rec.get("tracking"), *(rec.get("ids") or [])] if i}
+        if ids and theirs and not (ids & theirs):
+            continue
         if parsed.get("code") and rec.get("code") == parsed["code"]:
             return key, rec
         if parsed.get("auth_code") and rec.get("auth_code") == parsed["auth_code"]:
             return key, rec
     if parsed.get("parcel_id"):
         return None, None
-    open_same = [(k, r) for k, r in parcels_map.items()
-                 if r.get("courier") == courier and r.get("status") in ("ready", "ready_unpaid", "waiting")]
-    if len(open_same) == 1:
-        only_k, only_r = open_same[0]
-        if parsed["status"] == "collected":
-            return only_k, only_r
-        if parsed.get("kind") == "ready" and only_r.get("status") == "waiting":
-            return only_k, only_r
-        if parsed.get("kind") == "ready" and only_r.get("auth_code") and not only_r.get("code") and parsed.get("code"):
-            return only_k, only_r
+    # A sole open parcel is not evidence that an unidentifiable mail refers to it.
     return None, None
 
 

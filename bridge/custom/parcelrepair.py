@@ -15,9 +15,8 @@ mail of its own, the change is logged for `/redde-push parcels status`, the mail
 `redde-push/parcel_layouts.proposals.json` for review, the shipped/previous layout stays in force,
 and the owner hears once.
 
-Caps: one attempt per new layout (fingerprint) per day, at most `MAX_TRIES` in all, at most
-`DAILY_CALLS` model calls a day for repairs, `MAX_TOKENS` output tokens. A failed call (credits
-exhausted, no model, a timeout) is not retried that day. Off with `/redde-push parcels repair off`.
+Failures are retried with persisted backoff, with bounded attempts per layout and per day.
+Off with `/redde-push parcels repair off`.
 """
 from __future__ import annotations
 
@@ -134,7 +133,8 @@ def validate(home: Path, layouts: dict, drift: dict, draft, expect=None) -> tupl
                 return False, "it claimed a code that isn't in the mail", {}
             if claimed and _normal(claimed) != _normal(got.get(key)):
                 return False, "its own reading of the code didn't match what it extracts", {}
-        if expect.get("deadline") and str(expect["deadline"]).replace("T", " ")[:16] != (got.get("deadline") or "").replace("T", " "):
+        precision = 16 if got.get("deadline_timed") else 10
+        if expect.get("deadline") and str(expect["deadline"]).replace("T", " ")[:precision] != (got.get("deadline") or "").replace("T", " ")[:precision]:
             return False, "its own reading of the deadline didn't match what it extracts", {}
     result = engine.selftest(home, layouts=candidate)
     if result["failed"]:
@@ -233,13 +233,14 @@ def run(home: Path, send, call=None, now: float | None = None) -> list[dict]:
             todo = None
             for fp, d in (state.get("drift") or {}).items():
                 if (d.get("status") == "open" and d.get("alert") in ("sent", "covered") and d.get("mail")
-                        and d.get("tried_day") != today and int(d.get("tries") or 0) < MAX_TRIES):
+                        and float(d.get("retry_after") or 0) <= now and int(d.get("tries") or 0) < MAX_TRIES):
                     todo = (fp, d)
                     break
             if todo is None or budget["calls"] >= DAILY_CALLS:
                 return out
             fp, drift = todo
             drift["tried_day"] = today
+            drift["retry_after"] = now + (900, 7200, 21600)[min(int(drift.get("tries") or 0), 2)]
             if model is None:
                 drift["last_error"] = "no model to ask"
                 parcels._save(home, state)
@@ -256,17 +257,28 @@ def run(home: Path, send, call=None, now: float | None = None) -> list[dict]:
         outcome, reason, draft, info = "rejected", "", None, {}
         try:
             answer = model(task=TASK, messages=_messages(drift, current), max_tokens=MAX_TOKENS, temperature=0.0,
-                           tools=None, timeout=TIMEOUT_S)
+                           tools=None, timeout=TIMEOUT_S, reasoning_config={"effort": "none"})
             reply = _reply_text(answer)
         except Exception as error:
             words = str(error)[:200]
             credits = watchhealth.is_credit_error(words)
+            tell = False
             with parcels._locked(home):
                 state = parcels.load(home)
                 entry = state["drift"].get(fp)
                 if entry is not None:
                     entry["last_error"] = "credits" if credits else words
+                    if credits:
+                        entry["retry_after"] = now + 21600
+                    tell = int(entry.get("tries") or 0) >= MAX_TRIES and not entry.get("proposal_told")
+                    if tell:
+                        entry["proposal_told"] = True
                     parcels._save(home, state)
+            if tell:
+                try:
+                    send(f"{drift['courier']} mail needs attention", "I couldn't repair this mail after several attempts; the original mail remains available for review.")
+                except Exception:
+                    log.debug("redde-push: the repair failure notice didn't go", exc_info=True)
             out.append({"courier": drift["courier"], "outcome": "call_failed", "reason": "credits" if credits else words})
             continue
         try:
@@ -321,8 +333,9 @@ def run(home: Path, send, call=None, now: float | None = None) -> list[dict]:
             entry = state["drift"].get(fp)
             if entry is not None:
                 entry["last_error"] = reason
-                tell = not entry.get("proposal_told")
-                entry["proposal_told"] = True
+                tell = int(entry.get("tries") or 0) >= MAX_TRIES and not entry.get("proposal_told")
+                if tell:
+                    entry["proposal_told"] = True
                 parcels._save(home, state)
         if tell:
             courier = drift["courier"]
