@@ -436,12 +436,16 @@ def ingest(home: Path, message: dict, text: str, now: float | None = None, get=N
             state["seen_mails"].append(mail_id)
 
         if status == "unreadable":
-            _note_drift(state, parsed, message, text, now)
             ukey = "unreadable:" + hashlib.sha1(f"{mail_id}|{parsed['fingerprint']}|{parsed.get('subject')}".encode()).hexdigest()[:12]
-            record = dict(parcels_map.get(ukey) or {})
+            if ukey in parcels_map:
+                return dict(parcels_map[ukey])
+            _note_drift(state, parsed, message, text, now)
+            record = {}
             record.update({"key": ukey, "courier": parsed["courier"], "status": "unreadable", "subject": parsed.get("subject"),
                            "received": parsed.get("date"), "fingerprint": parsed["fingerprint"], "mail_id": mail_id,
                            "missing": parsed.get("missing") or [], "updated_at": now})
+            record['evidence'] = {'message': {k: message[k] for k in ('id', 'address', 'from', 'date', 'subject') if k in message},
+                                  'text': engine.prepare(text)[:KEEP_TEXT]}
             parcels_map[ukey] = record
             _save(home, state)
             return dict(record)

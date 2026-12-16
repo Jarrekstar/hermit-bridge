@@ -872,6 +872,11 @@ def read(layouts: dict, message: dict, text: str, now: float | None = None) -> d
     for name, value in (descriptor.get("defaults") or {}).items():
         out[name] = out.get(name) or value
     ids = []
+    if descriptor['id'] == 'gls-deliverypoint' and not got.get('parcel_id'):
+        # The placement template uses prose, not the planning template's label.
+        placement = re.fullmatch(r'ertesites a (\d{10}) szamu csomag gls automataba helyezeserol', fold(subject))
+        if placement and f"{placement[1]} szamu csomagodat elhelyeztuk" in fold(body):
+            got['parcel_id'] = [placement[1]]
     if got.get("parcel_id"):
         out["parcel_id"] = got["parcel_id"][0]
         ids.append(out["parcel_id"])

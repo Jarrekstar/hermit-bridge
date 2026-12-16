@@ -6,6 +6,81 @@ from bridge.custom import parcels, parcelrepair, parcellayouts
 
 
 class ClassificationTests(unittest.TestCase):
+    def test_collected_parcel_does_not_revive_on_mail_replay(self):
+        import json
+        root = Path(__file__).parent / 'fixtures'
+        sample = json.loads((root / 'gls-placement.json').read_text())
+        reply = (root / 'gls-response.json').read_text()
+        now = sample['message']['date']
+        with tempfile.TemporaryDirectory() as tmp:
+            h = Path(tmp)
+            parcels.ingest(h, **sample, now=now)
+            parcels.tend(h, lambda *a: True, call=lambda **kw: reply, now=now)
+            state = parcels.load(h)
+            record = next(iter(state['parcels'].values()))
+            record['status'] = 'collected'
+            parcels._save(h, state)
+            parcels.ingest(h, **sample, now=now + 10)
+            state = parcels.load(h)
+            self.assertEqual([r['status'] for r in state['parcels'].values()], ['collected'])
+
+    def test_repair_keeps_legacy_unreadable_without_evidence(self):
+        import json
+        root = Path(__file__).parent / 'fixtures'
+        sample = json.loads((root / 'gls-placement.json').read_text())
+        reply = (root / 'gls-response.json').read_text()
+        now = sample['message']['date']
+        with tempfile.TemporaryDirectory() as tmp:
+            h = Path(tmp)
+            parcels.ingest(h, **sample, now=now)
+            state = parcels.load(h)
+            fp = next(iter(state['drift']))
+            state['parcels']['legacy'] = {'status': 'unreadable', 'fingerprint': fp, 'mail_id': 'missing'}
+            parcels._save(h, state)
+            result = parcels.tend(h, lambda *a: True, call=lambda **kw: reply, now=now)
+            self.assertEqual(result['repairs'][0]['outcome'], 'partial')
+            state = parcels.load(h)
+            self.assertIn('legacy', state['parcels'])
+            self.assertNotEqual(state['drift'][fp]['status'], 'repaired')
+
+    def test_multiple_failures_replay_only_after_verified_repair(self):
+        import json
+        root = Path(__file__).parent / 'fixtures'
+        sample = json.loads((root / 'gls-placement.json').read_text())
+        reply = (root / 'gls-response.json').read_text()
+        now = sample['message']['date']
+        other = json.loads(json.dumps(sample).replace('1234567890', '2345678901').replace('654321', '765432').replace('sample-gls', 'second'))
+        with tempfile.TemporaryDirectory() as tmp:
+            h = Path(tmp)
+            for m in (sample, other):
+                parcels.ingest(h, **m, now=now)
+            send = lambda *a: True
+            first = parcels.tend(h, send, call=lambda **kw: '', now=now)
+            self.assertIn('empty', first['repairs'][0]['reason'])
+            self.assertFalse(parcels.tend(h, send, call=lambda **kw: reply, now=now+1)['repairs'])
+            result = parcels.tend(h, send, call=lambda **kw: reply, now=now+901)
+            self.assertEqual(result['repairs'][0]['outcome'], 'accepted')
+            self.assertCountEqual([r['code'] for r in parcels.load(h)['parcels'].values()], ['654321','765432'])
+            self.assertFalse(parcels.tend(h, send, call=lambda **kw: reply, now=now+9999)['repairs'])
+
+
+    def test_real_gls_drift_keeps_tracking_and_does_not_repeat(self):
+        import json
+        sample = json.loads((Path(__file__).parent / 'fixtures/gls-placement.json').read_text())
+        now = sample['message']['date']
+        with tempfile.TemporaryDirectory() as tmp:
+            h = Path(tmp)
+            notices = []
+            for _ in range(2):
+                result = parcels.ingest(h, **sample, now=now)
+                self.assertEqual(result['status'], 'unreadable')
+                parcels.tend(h, lambda *a: notices.append(a) or True, now=now, repair=False)
+            self.assertEqual(len(notices), 1)
+            got = parcellayouts.read(parcellayouts.shipped(), **sample)
+            self.assertEqual(got['parcel_id'], '1234567890')
+            self.assertEqual(next(iter(parcels.load(h)['drift'].values()))['mails'], 1)
+
+
     def test_flattened_family_forward_and_expired_replay(self):
         msg = {"address": "family@example.org", "subject": "Fwd: Vedd át", "id": "forward", "date": 1796817600}
         text = """---------- Forwarded message ---------
@@ -20,6 +95,10 @@ To: Family <family@example.org>
  123 456 Kifizetve Csütörtök 12.10. 23:59"""
         parsed = parcellayouts.read(parcellayouts.shipped(), msg, text)
         self.assertEqual((parsed['status'], parsed['code']), ('ready', '123456'))
+        with tempfile.TemporaryDirectory() as tmp:
+            record = parcels.ingest(Path(tmp), msg, text, now=msg['date'])
+            self.assertEqual(record['status'], 'ready')
+            self.assertEqual(record['code'], '123456')
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
             parcels.ingest(home, msg, text, now=1797437000)

@@ -290,7 +290,8 @@ def run(home: Path, send, call=None, now: float | None = None) -> list[dict]:
             ok, reason, info = validate(home, layouts, drift, draft, obj.get("expect"))
             outcome = "accepted" if ok else "rejected"
         except (ValueError, TypeError):
-            draft, reason = (reply or "")[:4000], "the answer wasn't a layout description"
+            draft = (reply or "")[:4000]
+            reason = "empty model response" if not draft.strip() else "invalid layout response"
         except Exception as error:     # a draft that breaks the engine is just a rejected draft
             reason = f"the draft couldn't be checked ({error})"
 
@@ -301,24 +302,44 @@ def run(home: Path, send, call=None, now: float | None = None) -> list[dict]:
                 outcome, reason = "rejected", "a test mail failed once it was in place, so it was rolled back"
         if outcome == "accepted":
             courier = drift["courier"]
-            notice = f"{courier} changed its mail layout; I adjusted how I read it. All {total} test mails still read correctly."
+            with parcels._locked(home):
+                rows = {k: v for k, v in parcels.load(home)['parcels'].items()
+                        if v.get('status') == 'unreadable' and v.get('fingerprint') == fp}
+            resolved = set()
+            for key, row in rows.items():
+                source = row.get('evidence')
+                if not source and row.get('mail_id') == drift['mail']['message'].get('id'):
+                    source = drift['mail']
+                if not source:
+                    continue
+                try:
+                    record = parcels.ingest(home, **source, now=now)
+                    if record and record.get('status') != 'unreadable':
+                        resolved.add(key)
+                except Exception:
+                    log.debug('Parcel replay failed; keeping the evidence', exc_info=True)
             with parcels._locked(home):
                 state = parcels.load(home)
-                entry = state["drift"].get(fp) or {}
-                entry.update({"status": "repaired", "repaired_at": now})
-                entry.pop("mail", None)
-                state["drift"][fp] = entry
-                state["parcels"] = {k: v for k, v in state["parcels"].items()
-                                    if not (v.get("status") == "unreadable" and v.get("fingerprint") == fp)}
-                state.setdefault("layout_log", []).append({
-                    "at": now, "courier": courier, "descriptor": draft["id"],
-                    "words": f"{courier} mails: layout adjusted by self-repair; {total}/{total} test mails read correctly "
-                             f"(the previous override is kept as {BACKUP})"})
+                entry = state['drift'][fp]
+                for key in resolved:
+                    if state['parcels'].get(key) == rows[key]:
+                        del state['parcels'][key]
+                pending = [v for v in state['parcels'].values() if v.get('status') == 'unreadable'
+                           and v.get('fingerprint') == fp]
+                if pending:
+                    entry['last_error'] = 'unresolved mail after replay'
+                    if pending[0].get('evidence'):
+                        entry['mail'] = pending[0]['evidence']
+                    parcels._save(home, state)
+                    out.append({'courier': courier, 'outcome': 'partial', 'remaining': len(pending)})
+                    continue
+                entry.update({'status': 'repaired', 'repaired_at': now})
+                entry.pop('mail', None)
+                entry.pop('last_error', None)
+                state.setdefault('layout_log', []).append({'at': now, 'courier': courier,
+                    'descriptor': draft['id'], 'words': f'{courier} layout repaired; {total} test mails passed.'})
                 parcels._save(home, state)
-            try:
-                parcels.ingest(home, drift["mail"]["message"], drift["mail"]["text"], now=now)
-            except Exception:
-                log.debug("redde-push: re-reading a repaired parcel mail failed", exc_info=True)
+            notice = f'{courier} mail layout adjusted. All {total} test mails still read correctly.'
             try:
                 send(f"{courier} mail layout adjusted", notice)
             except Exception:

@@ -1,0 +1,9 @@
+{
+  "message": {
+    "address": "notify@gls-hungary.com",
+    "subject": "Értesítés a 1234567890 számú csomag GLS Automatába helyezéséről",
+    "id": "sample-gls",
+    "date": 1797420000
+  },
+  "text": "Ezúton értesítünk, hogy 1234567890 számú csomagodat elhelyeztük GLS Automatánkban.\nGLS Automata:\nMintaváros Teszt tér 1\nNyitókód:\n654321\nÁtvételi határidő:\n2026.12.23\nFeladó:\nMinta Bolt\nHereby we inform you that 1234567890 parcel has been delivered to our GLS Parcel Locker.\nGLS Parcel Locker:\nMintaváros Teszt tér 1\nOpening code:\n654321\nPick-up deadline:\n2026.12.23\nSender:\nMinta Bolt"
+}
