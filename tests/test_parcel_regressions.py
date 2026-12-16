@@ -6,6 +6,42 @@ from bridge.custom import parcels, parcelrepair, parcellayouts
 
 
 class ClassificationTests(unittest.TestCase):
+    def test_html_gmail_message_parses_as_the_real_gls_layout(self):
+        import html, json
+        from bridge.custom import mail
+        root = Path(__file__).parent / 'fixtures'
+        sample = json.loads((root / 'gls-placement.json').read_text())
+        draft = json.loads((root / 'gls-response.json').read_text())['descriptor']
+        layouts, _ = parcellayouts.merge(parcellayouts.shipped(), {'descriptors':[draft]})
+        raw = {'id':'html-test', 'from':'GLS <notify@gls-hungary.com>',
+               'subject':sample['message']['subject'], 'body':'<html><body>' + ''.join('<p>'+html.escape(line)+'</p>' for line in sample['text'].splitlines()) + '</body></html>'}
+        msg, text = mail._gog_message_to_parcel_input(raw, 'person@example.test', sample['message']['date'])
+        parsed = parcellayouts.read(layouts, msg, text, now=sample['message']['date'])
+        self.assertEqual((parsed['status'], parsed['code']), ('ready', '654321'))
+
+    def test_seen_message_does_not_create_new_drift_on_reparse(self):
+        from unittest.mock import patch
+        first = {'courier':'GLS', 'status':'unreadable', 'kind':None, 'fingerprint':'first', 'mail_id':'same-mail', 'subject':'parcel', 'date':1797437000}
+        second = {**first, 'fingerprint':'different-layout'}
+        with tempfile.TemporaryDirectory() as tmp:
+            h = Path(tmp)
+            with patch.object(parcellayouts, 'read', side_effect=[first, second]):
+                parcels.ingest(h, {'id':'same-mail'}, 'text', now=1797437000)
+                parcels.ingest(h, {'id':'same-mail'}, 'text', now=1797437001)
+            state = parcels.load(h)
+            self.assertEqual(len(state['drift']), 1)
+            self.assertEqual(len(state['outbox']), 1)
+
+    def test_gmail_top_level_html_is_converted_before_parsing(self):
+        from bridge.custom import mail
+        raw = {'id': 'example-message', 'from': 'GLS <notify@gls-hungary.com>',
+               'subject': 'Csomag', 'body': '<!doctype html><html><head><style>.x{display:none}</style></head>'
+               '<body><p>Nyitókód:</p><p>654321</p><p>Átvételi határidő:</p><p>2026.12.23</p></body></html>'}
+        message, text = mail._gog_message_to_parcel_input(raw, 'person@example.test', 1797437000)
+        self.assertNotIn('<html', text.lower())
+        self.assertNotIn('display:none', text)
+        self.assertRegex(text, r'Nyitókód:\s+654321')
+
     def test_waiting_and_ready_with_proven_same_parcel_converge(self):
         import json
         root = Path(__file__).parent / 'fixtures'

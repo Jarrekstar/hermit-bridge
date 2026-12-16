@@ -182,6 +182,9 @@ def _gog_message_to_parcel_input(raw: dict, account: str, now: float) -> tuple[d
         body_plain = raw["text"]
     if not body_html and isinstance(raw.get("html"), str):
         body_html = raw["html"]
+    if body_plain and re.match(r'^\s*(?:<!doctype\s+html\b|<(?:html|head|body|div|table)\b)', body_plain, re.I):
+        # gog can label a complete HTML document as top-level "body".
+        body_html, body_plain = body_plain, ''
     if body_plain:
         full_text = plain(body_plain)
     elif body_html:

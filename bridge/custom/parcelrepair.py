@@ -313,7 +313,7 @@ def run(home: Path, send, call=None, now: float | None = None) -> list[dict]:
                 if not source:
                     continue
                 try:
-                    record = parcels.ingest(home, **source, now=now)
+                    record = parcels.ingest(home, **source, now=now, force_reparse=True)
                     if record and record.get('status') != 'unreadable':
                         resolved.add(key)
                 except Exception:

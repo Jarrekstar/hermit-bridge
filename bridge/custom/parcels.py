@@ -407,7 +407,8 @@ def _note_drift(state: dict, parsed: dict, message: dict, text: str, now: float)
 
 # ---- public API ---------------------------------------------------------------------------------
 
-def ingest(home: Path, message: dict, text: str, now: float | None = None, get=None, layouts: dict | None = None) -> dict | None:
+def ingest(home: Path, message: dict, text: str, now: float | None = None, get=None, layouts: dict | None = None,
+           force_reparse: bool = False) -> dict | None:
     """Processes one email. Idempotent on replay: never duplicates items, never invents codes.
     Returns the updated parcel record, or None if the email isn't a courier parcel mail."""
     now = time.time() if now is None else now
@@ -424,6 +425,10 @@ def ingest(home: Path, message: dict, text: str, now: float | None = None, get=N
     with _locked(home):
         state = load(home)
         parcels_map = state["parcels"]
+        if mail_id and mail_id in state['seen_mails'] and not force_reparse:
+            # A second ingestion path may render the same email differently.
+            # Do not let a new layout fingerprint revive an already seen alert.
+            return next((dict(r) for r in parcels_map.values() if r.get('mail_id') == mail_id), None)
         key, existing = _find_match(parcels_map, parsed) if parsed.get("courier") else (None, None)
         status = parsed['status']
         if existing and existing.get('status') == 'superseded':
