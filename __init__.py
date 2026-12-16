@@ -1585,6 +1585,12 @@ def brief_text(user_message) -> str | None:
 
 
 def on_post_llm_call(session_id=None, user_message=None, assistant_response=None, **_kwargs):
+    # fork: run watchrules.check + watchhealth failure-streak tracking on watch/cron turns
+    try:
+        from .bridge import custom as _custom
+        _custom.on_reply(user_message, assistant_response, profile=_profile_name(_bot_home()))
+    except Exception:
+        pass
     # Routine results can notify too. The phone decides which routines may, per routine.
     event = {"type": "turn", "session": session_id, "reply": str(assistant_response or "")[:4000]}
     if (routine := routine_name(user_message)):
@@ -1625,7 +1631,7 @@ def on_pre_llm_call(user_message=None, session_id=None, conversation_history=Non
         # Tells the bridge to watch this turn, so an approval can reach the phone even if the app closes.
         _emit(type="app_turn", session=session_id)
         on_call = user_message.rstrip(" \n").endswith(APP_MARKER * 2)
-        # fork: track gate.took() and inject place-crossing / errand notes when relevant
+        # fork: track gate.took() and inject place-crossing / watch / household notes when relevant
         custom_note = ""
         try:
             from .bridge import custom as _custom
@@ -1641,6 +1647,14 @@ def on_pre_llm_call(user_message=None, session_id=None, conversation_history=Non
         # A routine's output: shown as a card unless that's switched off, and its pictures passed on.
         guides = ([] if _integrations().get("infoCards") is False else [ROUTINE_GUIDE]) \
             + ([MEDIA_GUIDE] if MEDIA_LINE.search(user_message) else [])
+        # fork: inject watch hard requirements & search recipes on watch cron runs
+        try:
+            from .bridge import custom as _custom
+            extra = _custom.on_turn(user_message)
+            if extra:
+                guides.append(extra)
+        except Exception:
+            pass
         return {"context": " ".join(guides)} if guides else None
     return None
 

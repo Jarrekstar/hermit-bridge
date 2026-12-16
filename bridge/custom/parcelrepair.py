@@ -202,13 +202,8 @@ def _propose(home: Path, drift: dict, draft, reason: str, now: float) -> None:
 
 
 def _resolve_call(call):
-    if call is not None:
-        return call
-    try:
-        from agent.auxiliary_client import call_llm
-        return call_llm
-    except Exception:
-        return None
+    from . import bridge_ref
+    return bridge_ref.resolve_llm_call(call)
 
 
 def _messages(drift: dict, current: dict | None) -> list[dict]:

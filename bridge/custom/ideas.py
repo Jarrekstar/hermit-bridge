@@ -201,7 +201,7 @@ def offer(
         else:
             bridge_ref.add_held_back(home, kept, reason="gated", source=name or source, now=now)
         _record_sent(home, profile, now)
-        return {"sent": len(kept), "id": note_id, "quiet": True}
+        return {"sent": len(kept), "id": note_id, "note": note_id, "quiet": True}
 
     # Loud cards: inject into Hermit Tidings + send sealed E2E push notification.
     devices = store.devices if store is not None else []
@@ -226,4 +226,4 @@ def offer(
     except Exception:
         pass
     _record_sent(home, profile, now)
-    return {"sent": len(kept), "id": note_id}
+    return {"sent": len(kept), "id": note_id, "note": note_id}

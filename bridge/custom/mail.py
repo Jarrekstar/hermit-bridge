@@ -284,3 +284,87 @@ def sync_gmail_parcels(
                 log.debug("hermit-custom: parcels.ingest failed for %s", scoped_id, exc_info=True)
 
     return {"scanned": scanned, "updated": updated}
+
+
+def sync_gmail_people_cadence(
+    home: Path,
+    *,
+    run_gog=None,
+    accounts: list[str] | None = None,
+    days: int = 30,
+    limit: int = 40,
+    now: float | None = None,
+) -> dict:
+    """Update `followthrough.json['people']` with recent Gmail contact timestamps so `people.py`
+    cadence & gone-quiet nudges work on Hermit without full Follow-Through."""
+    from . import followthrough
+
+    now = time.time() if now is None else float(now)
+    bridge = bridge_ref.get_bridge()
+    gog = run_gog or (getattr(bridge, "run_gog", None) if bridge is not None else None)
+    if gog is None:
+        return {"scanned": 0, "updated": 0, "reason": "no_gog"}
+    if accounts is None:
+        if bridge is not None and hasattr(bridge, "calendar_accounts"):
+            try:
+                accounts = bridge.calendar_accounts()
+            except Exception:
+                accounts = []
+        else:
+            accounts = []
+    if not accounts:
+        return {"scanned": 0, "updated": 0, "reason": "no_accounts"}
+
+    own = {str(a).strip().lower() for a in accounts if a}
+    ft = followthrough.load(home)
+    ppl = ft.setdefault("people", {})
+    scanned = 0
+    touched = 0
+
+    for account in accounts:
+        try:
+            res = gog(
+                ["--readonly", "--account", account, "gmail", "search", f"newer_than:{int(days)}d", "--max", str(limit)],
+                timeout=30,
+            )
+            if res.returncode != 0 or not (res.stdout or "").strip():
+                continue
+            found = json.loads(res.stdout)
+        except Exception:
+            continue
+
+        rows = found if isinstance(found, list) else (
+            found.get("messages") or found.get("threads") or found.get("results") or []
+        )
+        for row in rows[:limit]:
+            if not isinstance(row, dict):
+                continue
+            scanned += 1
+            ts = _parse_date_ts(str(row.get("date") or ""), row.get("internalDate"), fallback=0.0)
+            if ts <= 0:
+                continue
+            for field in ("from", "to", "sender", "recipients"):
+                raw_val = row.get(field)
+                if not raw_val:
+                    continue
+                vals = raw_val if isinstance(raw_val, list) else [str(raw_val)]
+                for disp, addr in email.utils.getaddresses([str(v) for v in vals]):
+                    addr = (addr or "").strip().lower()
+                    if not addr or "@" not in addr or addr in own or "noreply" in addr or "no-reply" in addr:
+                        continue
+                    entry = ppl.get(addr) if isinstance(ppl.get(addr), dict) else {}
+                    seen = [float(t) for t in entry.get("seen") or [] if isinstance(t, (int, float))]
+                    if all(abs(t - ts) > 60 for t in seen):
+                        seen.append(ts)
+                        seen = sorted(seen)[-30:]
+                        touched += 1
+                    entry["seen"] = seen
+                    entry["last"] = max(float(entry.get("last") or 0), ts)
+                    entry["count"] = max(int(entry.get("count") or 0), len(seen))
+                    if disp and not entry.get("name"):
+                        entry["name"] = disp[:80]
+                    ppl[addr] = entry
+
+    if touched:
+        followthrough.save(home, ft)
+    return {"scanned": scanned, "updated": touched}

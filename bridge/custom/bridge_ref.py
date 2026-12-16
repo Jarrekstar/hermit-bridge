@@ -206,3 +206,47 @@ def dismiss_held_back(home: Path, item_id: str) -> bool:
             return False
         save_held_back(home, after)
         return True
+
+
+def resolve_llm_call(call=None):
+    """Return an auxiliary LLM callable: explicit `call`, Hermes `agent.auxiliary_client.call_llm`,
+    or a fallback backed by Hermit's own `voice_worker` / `tidings_oneshot`."""
+    if call is not None:
+        return call
+    try:
+        from agent.auxiliary_client import call_llm
+        return call_llm
+    except Exception:
+        pass
+
+    bridge = get_bridge()
+    if bridge is None:
+        return None
+
+    def _hermit_call(*, task: str = "aux", messages: list[dict] | None = None, max_tokens: int = 800,
+                     temperature: float = 0.0, tools=None, timeout: float = 30.0, **_kwargs) -> str:
+        msgs = messages or []
+        # 1. Prefer Hermit's warm VoiceWorker `think` op if available.
+        worker = getattr(bridge, "voice_worker", None)
+        if worker is not None and hasattr(worker, "call"):
+            try:
+                ans = worker.call({
+                    "op": "think",
+                    "messages": msgs,
+                    "max_tokens": int(max_tokens),
+                    "temperature": float(temperature),
+                }, timeout=float(timeout))
+                if isinstance(ans, dict) and ans.get("text"):
+                    return str(ans["text"])
+            except Exception:
+                pass
+        # 2. Fallback to Hermit's isolated `tidings_oneshot`.
+        if hasattr(bridge, "tidings_oneshot"):
+            prompt = "\n\n".join(
+                f"{str(m.get('role') or 'user').upper()}:\n{str(m.get('content') or '')}"
+                for m in msgs if isinstance(m, dict)
+            )
+            return str(bridge.tidings_oneshot(prompt, label=task) or "")
+        raise RuntimeError("No auxiliary LLM available")
+
+    return _hermit_call

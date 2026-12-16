@@ -149,13 +149,59 @@ def build_state(c_home: pathlib.Path | None = None, now: float | None = None) ->
     facts = home_mod.load(root).get("facts") or {}
     car_facts = {k: v for k, v in facts.items() if str(k).startswith("tesla:")}
     home_facts = {k: v for k, v in facts.items() if not str(k).startswith("tesla:")}
-    rules_state = rules.load_state(root) if hasattr(rules, "load_state") else {}
+    rules_path = root / "redde-push" / rules.STATE
+    try:
+        rules_state = json.loads(rules_path.read_text()) if rules_path.exists() else {}
+    except Exception:
+        rules_state = {}
     active_alerts = []
-    for rkey, rval in (rules_state.get("active") or {}).items():
+    for subj, rval in (rules_state.get("open") or {}).items():
         if isinstance(rval, dict):
-            active_alerts.append({"id": rkey, "title": str(rval.get("title") or rkey), "since": rval.get("since")})
+            active_alerts.append({
+                "id": subj,
+                "rule": str(rval.get("rule") or ""),
+                "title": str(subj),
+                "note": str(rval.get("note") or ""),
+            })
 
     hh_state = household.load(root) if hasattr(household, "load") else {}
+    pending_offers = [
+        {
+            "question": str(o.get("question") or ""),
+            "request": str(o.get("request") or o.get("question") or ""),
+            "status": str(o.get("status") or "open"),
+            "created": o.get("created"),
+        }
+        for o in (hh_state.get("offers") or [])[-10:]
+        if isinstance(o, dict) and o.get("status") in (None, "open", "sent", "offered") and o.get("question")
+    ]
+    learned_routines = []
+    for ent, entry in (hh_state.get("routines") or {}).items():
+        for r in (entry.get("found") or []) if isinstance(entry, dict) else []:
+            if isinstance(r, dict):
+                learned_routines.append({
+                    "entity": str(ent),
+                    "daypart": str(r.get("daypart") or ""),
+                    "day_class": str(r.get("day_class") or ""),
+                    "days": int(r.get("days") or 0),
+                })
+
+    # Parcel drift & self-repair status
+    from bridge.custom import parcelrepair  # noqa: E402
+    p_raw = parcels.load(root)
+    parcel_drifts = [
+        {
+            "fp": fp,
+            "courier": str(d.get("courier") or "Courier"),
+            "missing": d.get("missing") or [],
+            "count": int(d.get("count") or 1),
+            "repaired": bool(d.get("repaired")),
+        }
+        for fp, d in (p_raw.get("drift") or {}).items()
+        if isinstance(d, dict) and not d.get("repaired")
+    ][:10]
+    repair_proposals = parcelrepair.proposals(root)[-5:]
+
     ppl_lines = people.context(root, now)[:10] if hasattr(people, "context") else []
     wh_state = watchhealth.load(root) if hasattr(watchhealth, "load") else {}
     fork_report = status_mod.report(root, now)
@@ -170,6 +216,8 @@ def build_state(c_home: pathlib.Path | None = None, now: float | None = None) ->
             "towns": [t.get("town") for t in places.towns(root, now, most=3) if isinstance(t, dict) and t.get("town")],
         },
         "parcels": parcel_list,
+        "parcel_drift": parcel_drifts,
+        "repair_proposals": len(repair_proposals),
         "errands": errand_list,
         "gate": {
             "enabled": gate_on,
@@ -185,7 +233,9 @@ def build_state(c_home: pathlib.Path | None = None, now: float | None = None) ->
             "facts_count": len(home_facts),
             "sample_facts": dict(list(home_facts.items())[:16]),
             "alerts": active_alerts,
-            "routines_count": len(hh_state.get("routines") or {}),
+            "routines_count": len(learned_routines),
+            "routines": learned_routines[:12],
+            "household_offers": pending_offers,
             "people": ppl_lines,
             "watch_failures": [
                 {"id": k, "streak": v.get("streak", 0), "title": v.get("title", k)}
@@ -317,6 +367,29 @@ class Handler(BaseHTTPRequestHandler):
             state = build_state(c_home)
             push_status_bar(state)
             self._send(200, {"ok": True, "state": state})
+            return
+
+        if path == "/api/rules/snooze":
+            subject = str(body.get("id") or body.get("subject") or "").strip()
+            hours = float(body.get("hours") or 2.0)
+            if not subject:
+                self._send(400, {"error": "Missing rule subject"})
+                return
+            res = custom.snooze_rule(c_home, subject, hours=hours)
+            state = build_state(c_home)
+            push_status_bar(state)
+            self._send(200, {"ok": True, "result": res, "state": state})
+            return
+
+        if path == "/api/household/skip":
+            question = str(body.get("question") or "").strip()
+            if not question:
+                self._send(400, {"error": "Missing offer question"})
+                return
+            res = custom.skip_household_offer(c_home, question)
+            state = build_state(c_home)
+            push_status_bar(state)
+            self._send(200, {"ok": True, "result": res, "state": state})
             return
 
         if path == "/api/gate/config":

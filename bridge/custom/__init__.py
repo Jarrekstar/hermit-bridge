@@ -59,7 +59,7 @@ def install_assets(hermes_dir: Path | None = None) -> dict:
     assets = _repo_root() / "assets"
     installed = {"mini_app": False, "cards": []}
 
-    # 1. Install `home-hub` Mini App
+    # 1. Install `home-hub` Mini App (and symlink into every named profile)
     src_app = assets / "mini-apps" / "home-hub"
     dst_app = target_home / "hermit" / "apps" / "home-hub"
     if src_app.is_dir():
@@ -68,6 +68,25 @@ def install_assets(hermes_dir: Path | None = None) -> dict:
             if item.is_file():
                 shutil.copy2(item, dst_app / item.name)
         installed["mini_app"] = True
+        installed["profiles_linked"] = []
+        profiles_dir = target_home / "profiles"
+        if profiles_dir.is_dir():
+            for prof in sorted(profiles_dir.iterdir()):
+                if not prof.is_dir() or prof.name == "tidings":
+                    continue
+                if not ((prof / "config.yaml").exists() or (prof / ".env").exists()):
+                    continue
+                p_apps = prof / "hermit" / "apps"
+                p_apps.mkdir(parents=True, exist_ok=True)
+                link = p_apps / "home-hub"
+                try:
+                    if link.is_symlink() and link.resolve() != dst_app.resolve():
+                        link.unlink()
+                    if not link.exists():
+                        link.symlink_to(dst_app)
+                    installed["profiles_linked"].append(prof.name)
+                except OSError:
+                    pass
 
     # 2. Install shared Card Designs (preserve user's `off: true` toggle & populate preview)
     src_cards = assets / "shared-cards"
@@ -135,13 +154,17 @@ def tick(home_dir: Path | None = None, *, store: core.Store | None = None, now: 
     out: dict = {}
 
     with _loop_lock:
-        # 1. Gmail courier parcel scan (every 5 min)
+        # 1. Gmail courier parcel scan + people contact-cadence sync (every 5 min)
         if sync_gmail and (now - _last_gmail_sync >= GMAIL_SYNC_EVERY):
             _last_gmail_sync = now
             try:
                 out["gmail_parcels"] = mail.sync_gmail_parcels(c_home, now=now)
             except Exception as exc:
                 out["gmail_parcels_err"] = type(exc).__name__
+            try:
+                out["gmail_people"] = mail.sync_gmail_people_cadence(c_home, now=now)
+            except Exception as exc:
+                out["gmail_people_err"] = type(exc).__name__
 
         # 2. Home sensing + 22 deterministic rules
         try:
@@ -370,7 +393,7 @@ def record_push(
 # ---- Hermes Plugin Hooks & Tools (called from root `__init__.py`) -------------------------------
 
 def on_turn(user_message: str, home_dir: Path | None = None, now: float | None = None) -> str:
-    """Check if user took a gated card (`gate.took`) and return arrival/errand context if relevant."""
+    """`pre_llm_call`: tracks `gate.took()` and injects place-crossing, watch-rules, and household offer notes."""
     now = time.time() if now is None else float(now)
     c_home = Path(home_dir) if home_dir else bridge_ref.custom_home()
     notes: list[str] = []
@@ -384,11 +407,171 @@ def on_turn(user_message: str, home_dir: Path | None = None, now: float | None =
             notes.append(hit)
     except Exception:
         pass
+    try:
+        w_note = watchrules.turn_note(c_home, user_message)
+        if w_note:
+            notes.append(w_note)
+    except Exception:
+        pass
+    try:
+        h_note = household.turn_note(c_home, user_message)
+        if h_note:
+            notes.append(h_note)
+    except Exception:
+        pass
     return "\n".join(notes)
 
 
+def on_reply(
+    user_message: str | None,
+    assistant_response: str | None,
+    *,
+    profile: str = "default",
+    home_dir: Path | None = None,
+    now: float | None = None,
+) -> dict:
+    """`post_llm_call`: runs `watchrules.check()` and `watchhealth.record()` on cron/watch turns."""
+    from . import watches as watches_mod
+
+    now = time.time() if now is None else float(now)
+    c_home = Path(home_dir) if home_dir else bridge_ref.custom_home()
+    umsg = str(user_message or "")
+    reply = str(assistant_response or "")
+    out: dict = {}
+
+    wid = watches_mod.watch_id(umsg)
+    is_cron = umsg.startswith("[Cronjob")
+    if not wid and not is_cron:
+        return out
+
+    title = wid or "Routine"
+    if is_cron:
+        import re as _re
+        m = _re.match(r'^\[Cronjob "([^"]+)"', umsg)
+        if m:
+            title = m.group(1)
+
+    # 1. Watch hard-requirement verification (`watchrules.py`)
+    if wid:
+        try:
+            route, cleaned, held = watchrules.check(c_home, wid, reply, title=title)
+            out["watchrules"] = {"route": route, "held": held}
+            if route == "quiet":
+                bridge_ref.add_held_back(
+                    c_home,
+                    [{"title": f"Watch: {title}", "body": cleaned[:320], "request": f"Review watch {title}"}],
+                    reason="watch_unconfirmed",
+                    source="watch",
+                    now=now,
+                )
+        except Exception:
+            pass
+
+    # 2. Failure-streak & credit-error monitoring (`watchhealth.py`)
+    failed = "[CRON_FAILURE]" in reply or watchhealth.is_credit_error(reply)
+    job = {"id": wid or f"cron:{title}", "name": f"[watch] {title}" if wid else title}
+    try:
+        alert = watchhealth.record(c_home, bridge_ref.hermes_home(), profile, job, failed=failed,
+                                   error=reply[:300] if failed else "", now=now)
+        if alert:
+            out["watchhealth_alert"] = alert
+            bridge_ref.emit_tiding(
+                f"watchhealth-{job['id']}",
+                alert.get("title") or f"Watch failing: {title}",
+                alert.get("body") or reply[:240],
+                kind="headsup",
+                source="Watch Health",
+                notify=True,
+                urgent=True,
+                profile=profile,
+                now=now,
+            )
+    except Exception:
+        pass
+    return out
+
+
+def on_tool_done(tool_name: str = "", args=None, result=None, home_dir: Path | None = None, **_kwargs) -> None:
+    """`post_tool_call`: record saving-tool receipts in `trace.jsonl` for `redde_why`."""
+    c_home = Path(home_dir) if home_dir else bridge_ref.custom_home()
+    try:
+        trace.saved(c_home, str(tool_name or ""), args, result)
+    except Exception:
+        pass
+
+
+def fork_cmd(command: str, home_dir: Path | None = None) -> str:
+    """Unified command dispatcher mirroring `/redde-push <subcmd>` (`gate|why|places|parcels|receipts|watch-health|rules|household|people|fork`)."""
+    c_home = Path(home_dir) if home_dir else bridge_ref.custom_home()
+    words = [w for w in str(command or "").strip().split() if w]
+    if not words:
+        return status.slash(c_home, [])
+    sub, rest = words[0].lower(), words[1:]
+    if sub == "gate":
+        return gate.slash(c_home, rest)
+    if sub == "why":
+        return trace.slash(c_home, rest) if hasattr(trace, "slash") else json.dumps(trace.read(c_home, time.time() - 86400)[-10:], ensure_ascii=False)
+    if sub == "places":
+        return places.slash(c_home, rest)
+    if sub == "parcels":
+        return parcels.slash(c_home, rest)
+    if sub == "receipts":
+        return receipts.slash(c_home, rest)
+    if sub in ("watch-health", "watchhealth"):
+        return watchhealth.slash(c_home, rest)
+    if sub == "rules":
+        return rules.slash(c_home, rest)
+    if sub == "household":
+        return household.slash(c_home, rest)
+    if sub == "people":
+        return people.slash(c_home, rest)
+    if sub in ("fork", "status"):
+        return status.slash(c_home, rest)
+    return f"Unknown command {sub!r}. Try: gate, why, places, parcels, receipts, watch-health, rules, household, people, fork."
+
+
+def snooze_rule(c_home: Path, subject: str, hours: float = 2.0, now: float | None = None) -> dict:
+    """Snooze an active deterministic rule alert for `hours` and remove its Tidings card."""
+    now = time.time() if now is None else float(now)
+    path = Path(c_home) / "redde-push" / rules.STATE
+    try:
+        state = json.loads(path.read_text()) if path.exists() else {}
+    except Exception:
+        state = {}
+    if not isinstance(state, dict):
+        state = {}
+    open_cards = state.get("open") if isinstance(state.get("open"), dict) else {}
+    said = state.get("said") if isinstance(state.get("said"), dict) else {}
+    entry = open_cards.pop(subject, None)
+    said[subject] = now + max(0.25, float(hours)) * 3600.0
+    state["open"] = open_cards
+    state["said"] = said
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".new")
+    tmp.write_text(json.dumps(state, ensure_ascii=False))
+    tmp.replace(path)
+    if isinstance(entry, dict) and entry.get("note"):
+        bridge_ref.remove_tiding(str(entry["note"]))
+    return {"snoozed": subject, "hours": hours}
+
+
+def skip_household_offer(c_home: Path, question: str, now: float | None = None) -> dict:
+    """Mark a pending household routine offer as skipped so it stops showing in Home Hub."""
+    now = time.time() if now is None else float(now)
+    changed = False
+    with household.changing(c_home) as state:
+        for offer in state.get("offers") or []:
+            if isinstance(offer, dict) and str(offer.get("question") or "") == question and offer.get("status") in (None, "open", "sent", "offered"):
+                offer["status"] = "skipped"
+                offer["answered_at"] = now
+                changed = True
+                if offer.get("note"):
+                    bridge_ref.remove_tiding(str(offer["note"]))
+    return {"skipped": question, "changed": changed}
+
+
 def register_plugin_tools(ctx, toolset: str = "hermes_cards") -> None:
-    """Register custom tools (`redde_why`/`redde_wish`/`redde_errand`/`redde_person` + parcel collect & status)."""
+    """Register custom tools (`redde_why`/`redde_wish`/`redde_errand`/`redde_person` + parcel collect, status & fork cmd)."""
     home_of = lambda _args=None: bridge_ref.custom_home()
     try:
         gate.register(ctx, home_of)
@@ -403,7 +586,6 @@ def register_plugin_tools(ctx, toolset: str = "hermes_cards") -> None:
     except Exception:
         log.debug("hermit-custom: people.register failed", exc_info=True)
 
-    # Extra Hermit-native tools: parcel collect & full fork status
     collect_schema = {
         "name": "hermit_parcel_collect",
         "description": "Mark a parcel pickup as collected so reminder emails never revive it.",
@@ -421,8 +603,7 @@ def register_plugin_tools(ctx, toolset: str = "hermes_cards") -> None:
         c_home = bridge_ref.custom_home()
         if not q:
             return json.dumps({"error": "Give courier, locker, or code in `query`."})
-        matched = collect_parcel_by_query(c_home, q)
-        return json.dumps(matched)
+        return json.dumps(collect_parcel_by_query(c_home, q))
 
     status_schema = {
         "name": "hermit_home_status",
@@ -433,17 +614,38 @@ def register_plugin_tools(ctx, toolset: str = "hermes_cards") -> None:
     def handle_status(_args, **_kwargs):
         return json.dumps(status.report(bridge_ref.custom_home()), ensure_ascii=False)
 
+    cmd_schema = {
+        "name": "hermit_fork_cmd",
+        "description": "Inspect or control Home Hub subsystems: gate (on|off), why, places, parcels, receipts, watch-health, rules, household, people, fork.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "command": {"type": "string", "description": "Subcommand and arguments, e.g. 'gate off', 'parcels status', 'watch-health'."},
+            },
+            "required": ["command"],
+        },
+    }
+
+    def handle_cmd(args, **_kwargs):
+        return fork_cmd(str((args or {}).get("command") or ""))
+
     try:
         ctx.register_tool(name="hermit_parcel_collect", toolset=toolset, schema=collect_schema,
                           handler=handle_collect, description=collect_schema["description"], emoji="📦")
         ctx.register_tool(name="hermit_home_status", toolset=toolset, schema=status_schema,
                           handler=handle_status, description=status_schema["description"], emoji="🏠")
+        ctx.register_tool(name="hermit_fork_cmd", toolset=toolset, schema=cmd_schema,
+                          handler=handle_cmd, description=cmd_schema["description"], emoji="🛠️")
     except Exception:
         pass
 
-    # Output token caps for watch/cron runs (watchhealth.cap_tokens)
+    # Output token caps on watch/cron runs + post_tool_call save receipts
     try:
         ctx.register_hook("llm_request", watchhealth.cap_tokens)
+    except Exception:
+        pass
+    try:
+        ctx.register_hook("post_tool_call", on_tool_done)
     except Exception:
         pass
 

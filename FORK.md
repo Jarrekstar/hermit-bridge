@@ -31,7 +31,7 @@ hermes hermit setup
   ```bash
   python3 -m bridge.custom.migrate_redde
   ```
-- **Home Hub Mini App:** Auto-installed into `~/.hermes/hermit/apps/home-hub/` on bridge start. Open **Home Hub** in Hermit once and tap **Allow server** to enable the local API and pinned Status Bar.
+- **Home Hub Mini App:** Auto-installed into `~/.hermes/hermit/apps/home-hub/` and symlinked into every named profile under `~/.hermes/profiles/*/hermit/apps/home-hub/` on bridge start. Open **Home Hub** in Hermit once and tap **Allow server** to enable the local API, parcel drift monitor, alert snooze, household routine controls, and pinned Status Bar.
 - **Linux optional dependency:** `pip install pillow` (in Hermes's Python env) enables Tidings photos & push avatars without macOS `sips`.
 
 ## Where the fork touches upstream files
@@ -41,11 +41,12 @@ All custom logic lives in `bridge/custom/` and `assets/`. Upstream edits are mar
 | File | Touchpoint |
 |---|---|
 | `bridge/hermes_app_bridge.py` | `_fork_custom()` helper; `close_tiding` & `rate_tiding` feedback; `tidings_material` & `overview_material` context; `run_tidings` & `run_signals` gate screening; `keep_photo` & `small_avatar` Linux Pillow fallback; `push` delivery receipts; `__main__` calls `custom.start()` |
-| `__init__.py` | `on_pre_llm_call` calls `custom.on_turn()`; `register(ctx)` calls `custom.register_plugin_tools()` |
+| `__init__.py` | `on_pre_llm_call` calls `custom.on_turn()` (app & routine turns); `on_post_llm_call` calls `custom.on_reply()` (`watchrules` + `watchhealth`); `register(ctx)` registers custom tools (`redde_why`, `redde_wish`, `redde_errand`, `redde_person`, `hermit_parcel_collect`, `hermit_home_status`, `hermit_fork_cmd`) plus `llm_request` token caps and `post_tool_call` save receipts |
 
-## Syncing with upstream & running tests
+## Syncing with upstream, testing & judge evals
 
 ```bash
 git fetch upstream && git merge upstream/main
 python3 -m unittest discover -s tests -v
+python3 scripts/fork-eval.py --min 0.8   # run rubric judge against your auxiliary model
 ```

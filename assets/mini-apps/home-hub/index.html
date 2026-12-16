@@ -323,6 +323,20 @@
         root.appendChild(card);
       }
 
+      const drifts = state.parcel_drift || [];
+      if (drifts.length || state.repair_proposals) {
+        const dc = el("div", "card alert");
+        dc.appendChild(el("div", "title", `Courier layout drift (${drifts.length})`));
+        for (const d of drifts) {
+          const miss = (d.missing || []).join(", ") || "unparsed";
+          dc.appendChild(el("div", "sub", `${d.courier}: missing ${miss} (${d.count}x)`));
+        }
+        if (state.repair_proposals) {
+          dc.appendChild(el("div", "sub", `${state.repair_proposals} self-repair proposal(s) waiting`));
+        }
+        root.appendChild(dc);
+      }
+
       const addCard = el("div", "card");
       addCard.appendChild(el("div", "title", "Add Place Errand"));
       const form = el("div", "form-col");
@@ -413,6 +427,35 @@
         for (const a of alerts) {
           const card = el("div", "card alert");
           card.appendChild(el("div", "title", a.title));
+          if (a.rule) card.appendChild(el("div", "sub", a.rule));
+          const acts = el("div", "actions");
+          const snooze = el("button", "btn-quiet", "Snooze 2h");
+          snooze.type = "button";
+          snooze.onclick = () => postApi("api/rules/snooze", { id: a.id, hours: 2 });
+          acts.appendChild(snooze);
+          card.appendChild(acts);
+          root.appendChild(card);
+        }
+      }
+
+      const offers = h.household_offers || [];
+      if (offers.length) {
+        root.appendChild(el("div", "section-hdr", `Household Routines (${offers.length})`));
+        for (const o of offers) {
+          const card = el("div", "card");
+          card.appendChild(el("div", "title", o.question));
+          const acts = el("div", "actions");
+          const runBtn = el("button", "btn-primary", "Run Now");
+          runBtn.type = "button";
+          runBtn.onclick = () => {
+            haptic();
+            if (window.hermit && window.hermit.send) window.hermit.send(o.request);
+          };
+          const skipBtn = el("button", "btn-quiet", "Skip");
+          skipBtn.type = "button";
+          skipBtn.onclick = () => postApi("api/household/skip", { question: o.question });
+          acts.append(runBtn, skipBtn);
+          card.appendChild(acts);
           root.appendChild(card);
         }
       }

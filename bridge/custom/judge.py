@@ -98,9 +98,9 @@ def ask(home: Path, made: dict, budget: int, now: float | None = None, call=None
     if not cards:
         return None
     if call is None:
-        try:
-            from agent.auxiliary_client import call_llm as call
-        except Exception:
+        from . import bridge_ref
+        call = bridge_ref.resolve_llm_call()
+        if call is None:
             return None
     known = {f"f{i}": text for i, text in enumerate(kept_facts.texts(home)[:20], start=1)}
     shown = []
