@@ -23,10 +23,14 @@ import time
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-# Resolve the hermit-bridge repo root so `bridge.custom` can be imported cleanly even when launched from `~/.hermes/hermit/apps/home-hub/`.
+# Resolve the hermit-bridge repo root so `bridge.custom` imports cleanly regardless of install folder.
+_POINTER = pathlib.Path(__file__).resolve().parent / "bridge_repo.txt"
+_FROM_POINTER = _POINTER.read_text().strip() if _POINTER.is_file() else ""
 _CANDIDATES = [
     os.environ.get("HERMIT_BRIDGE_REPO", ""),
+    _FROM_POINTER,
     str(pathlib.Path.home() / ".hermes" / "plugins" / "hermit"),
+    str(pathlib.Path.home() / ".hermes" / "plugins" / "hermit-bridge"),
     str(pathlib.Path(__file__).resolve().parents[3]),
 ]
 for _cand in _CANDIDATES:

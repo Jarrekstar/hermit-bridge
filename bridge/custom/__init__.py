@@ -59,14 +59,19 @@ def install_assets(hermes_dir: Path | None = None) -> dict:
     assets = _repo_root() / "assets"
     installed = {"mini_app": False, "cards": []}
 
-    # 1. Install `home-hub` Mini App (and symlink into every named profile)
+    # 1. Install `home-hub` Mini App as a real directory (Hermit's `mini_apps()` rejects symlinks)
     src_app = assets / "mini-apps" / "home-hub"
-    dst_app = target_home / "hermit" / "apps" / "home-hub"
     if src_app.is_dir():
-        dst_app.mkdir(parents=True, exist_ok=True)
-        for item in src_app.iterdir():
-            if item.is_file():
-                shutil.copy2(item, dst_app / item.name)
+        def _install_one(dst_dir: Path) -> None:
+            if dst_dir.is_symlink():
+                dst_dir.unlink()
+            dst_dir.mkdir(parents=True, exist_ok=True)
+            for item in src_app.iterdir():
+                if item.is_file():
+                    shutil.copy2(item, dst_dir / item.name)
+            (dst_dir / "bridge_repo.txt").write_text(str(_repo_root()) + "\n")
+
+        _install_one(target_home / "hermit" / "apps" / "home-hub")
         installed["mini_app"] = True
         installed["profiles_linked"] = []
         profiles_dir = target_home / "profiles"
@@ -76,14 +81,8 @@ def install_assets(hermes_dir: Path | None = None) -> dict:
                     continue
                 if not ((prof / "config.yaml").exists() or (prof / ".env").exists()):
                     continue
-                p_apps = prof / "hermit" / "apps"
-                p_apps.mkdir(parents=True, exist_ok=True)
-                link = p_apps / "home-hub"
                 try:
-                    if link.is_symlink() and link.resolve() != dst_app.resolve():
-                        link.unlink()
-                    if not link.exists():
-                        link.symlink_to(dst_app)
+                    _install_one(prof / "hermit" / "apps" / "home-hub")
                     installed["profiles_linked"].append(prof.name)
                 except OSError:
                     pass

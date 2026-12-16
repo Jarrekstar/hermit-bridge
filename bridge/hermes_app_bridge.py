@@ -219,7 +219,8 @@ def release_number(text: str) -> tuple[int, ...]:
     return tuple(int(part) for part in text.split(".") if part.isdigit())
 
 
-PUBLISHED_PLUGIN = "https://raw.githubusercontent.com/ellingtonsp/hermit-bridge/main/plugin.yaml"
+# fork: check this fork's plugin.yaml for bridge updates instead of upstream
+PUBLISHED_PLUGIN = "https://raw.githubusercontent.com/Jarrekstar/hermit-bridge/main/plugin.yaml"
 PLUGIN_ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 

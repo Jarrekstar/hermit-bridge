@@ -248,13 +248,16 @@ class TestRulesCarHouseholdAndPeopleCadence(unittest.TestCase):
 
     def test_household_skip_and_home_hub_multi_profile_and_fork_cmd(self):
         now = time.time()
-        # 1. Multi-profile Home Hub symlinking
+        # 1. Multi-profile Home Hub real-directory install (Hermit's mini_apps() rejects symlinks)
         prof_work = self.home / "profiles" / "work"
         prof_work.mkdir(parents=True)
         (prof_work / ".env").write_text("API_SERVER_KEY=test\n")
         installed = custom.install_assets(self.home)
         self.assertIn("work", installed.get("profiles_linked") or [])
-        self.assertTrue((prof_work / "hermit" / "apps" / "home-hub" / "index.html").exists())
+        work_hub = prof_work / "hermit" / "apps" / "home-hub"
+        self.assertFalse(work_hub.is_symlink())
+        self.assertTrue((work_hub / "index.html").exists())
+        self.assertTrue((work_hub / "bridge_repo.txt").exists())
 
         # 2. Household offer skip + Home Hub build_state exposes offers, alerts, and parcel drift
         with household.changing(self.home) as st:
