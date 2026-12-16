@@ -425,7 +425,29 @@ def ingest(home: Path, message: dict, text: str, now: float | None = None, get=N
         state = load(home)
         parcels_map = state["parcels"]
         key, existing = _find_match(parcels_map, parsed) if parsed.get("courier") else (None, None)
-        status = parsed["status"]
+        status = parsed['status']
+        if existing and existing.get('status') == 'superseded':
+            target = existing.get('superseded_by')
+            if target not in parcels_map:
+                return dict(existing)  # Keep the tombstone; do not revive it.
+            key, existing = target, parcels_map[target]
+        # An arrival can bridge a tracked waiting record and an existing ready record
+        # that only has the opening code. Require both independent identifiers.
+        if existing and existing.get('status') == 'waiting' and status in REMINDED and parsed.get('code'):
+            incoming_ids = {places.fold(i) for i in [parsed.get('parcel_id'), *(parsed.get('ids') or [])] if i}
+            waiting_ids = {places.fold(i) for i in [existing.get('parcel_id') or existing.get('tracking'), *(existing.get('ids') or [])] if i}
+            candidates = []
+            for other_key, other in parcels_map.items():
+                other_ids = {places.fold(i) for i in [other.get('parcel_id') or other.get('tracking'), *(other.get('ids') or [])] if i}
+                if (other_key != key and other.get('courier') == parsed['courier']
+                        and other.get('status') in REMINDED and other.get('code') == parsed['code']
+                        and (not other_ids or bool(other_ids & incoming_ids))):
+                    candidates.append((other_key, other))
+            if incoming_ids & waiting_ids and len(candidates) == 1 and not existing.get('item_id'):
+                existing.update({'status': 'superseded', 'superseded_by': candidates[0][0], 'superseded_at': now})
+                state.setdefault('layout_log', []).append({'at': now, 'courier': parsed['courier'],
+                    'words': 'Waiting record superseded by the matching ready parcel using tracking and opening code.'})
+                key, existing = candidates[0]
         if status == "unreadable" and existing is not None and parsed.get("kind") in REMINDED:
             # A follow-up that lacks what its parcel already has (a Z-BOX opening code mail without the deadline).
             merged = {**existing, **{k: v for k, v in parsed.items() if v not in (None, "", [], False)}}

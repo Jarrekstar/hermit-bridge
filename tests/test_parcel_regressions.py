@@ -6,6 +6,28 @@ from bridge.custom import parcels, parcelrepair, parcellayouts
 
 
 class ClassificationTests(unittest.TestCase):
+    def test_waiting_and_ready_with_proven_same_parcel_converge(self):
+        import json
+        root = Path(__file__).parent / 'fixtures'
+        sample = json.loads((root / 'gls-placement.json').read_text())
+        draft = json.loads((root / 'gls-response.json').read_text())['descriptor']
+        layouts, _ = parcellayouts.merge(parcellayouts.shipped(), {'descriptors': [draft]})
+        with tempfile.TemporaryDirectory() as tmp:
+            h = Path(tmp)
+            state = parcels.load(h)
+            state['parcels'] = {
+                'waiting': {'courier': 'GLS', 'status': 'waiting', 'parcel_id': '1234567890', 'ids': ['1234567890']},
+                'ready': {'courier': 'GLS', 'status': 'ready', 'code': '654321', 'place': {'n': 'test'}},
+            }
+            parcels._save(h, state)
+            parcels.ingest(h, **sample, layouts=layouts, now=sample['message']['date'])
+            parcels.ingest(h, **sample, layouts=layouts, now=sample['message']['date'] + 10)
+            after = parcels.load(h)['parcels']
+            self.assertEqual(after['ready']['status'], 'ready')
+            self.assertEqual(after['waiting']['status'], 'superseded')
+            self.assertEqual(after['waiting']['superseded_by'], 'ready')
+            self.assertEqual(sum(r.get('status') in parcels.OPEN for r in after.values()), 1)
+
     def test_collected_parcel_does_not_revive_on_mail_replay(self):
         import json
         root = Path(__file__).parent / 'fixtures'
