@@ -1,0 +1,41 @@
+{
+  "description": "Courier parcel pickup card with opening code, locker address, deadline, and one-tap Collected button.",
+  "app": "Parcels",
+  "id": "parcel-{{parcel_id}}",
+  "title": "{{courier}} parcel ready",
+  "subtitle": "{{locker}}",
+  "info": true,
+  "blocks": [
+    {
+      "type": "metrics",
+      "items": [
+        { "label": "Opening code", "value": "{{code}}", "tint": "green" },
+        { "label": "Pickup by", "value": "{{deadline}}", "tint": "orange" }
+      ]
+    },
+    {
+      "type": "fields",
+      "items": [
+        { "label": "Locker", "value": "{{locker}}" },
+        { "label": "Address", "value": "{{address}}" }
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "label": "Collected",
+      "style": "primary",
+      "message": "Mark the {{courier}} parcel at {{locker}} (code {{code}}) as collected using hermit_parcel_collect.",
+      "solo": true,
+      "about": "parcel-{{parcel_id}}"
+    }
+  ],
+  "sample": {
+    "parcel_id": "alza-849201",
+    "courier": "AlzaBox",
+    "code": "482910",
+    "deadline": "Thu 18 Dec",
+    "locker": "AlzaBox Budaörs Auchan",
+    "address": "Sport utca 2-4, Budaörs"
+  }
+}

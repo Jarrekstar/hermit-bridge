@@ -7773,6 +7773,19 @@ def closed_tidings(state: dict, now: float | None = None) -> dict:
     return dict(newest[:TIDINGS_CLOSED_KEPT])
 
 
+def _fork_custom():
+    """fork: lazily load bridge/custom package; fail open if unavailable."""
+    try:
+        import custom as _mod
+        return _mod
+    except Exception:
+        try:
+            from bridge import custom as _mod
+            return _mod
+        except Exception:
+            return None
+
+
 def close_tiding(card: str, how: str) -> dict:
     with tidings_lock:
         state = tidings_state()
@@ -7782,6 +7795,8 @@ def close_tiding(card: str, how: str) -> dict:
             state["closed"][card] = {"how": how, "at": time.time(), "key": found.get("key"), "title": found.get("title")}
             save_tidings(state)
             tidings_log("outcome", how=how, **card_record(found))
+            if mod := _fork_custom():
+                mod.on_tiding_feedback(found, outcome=how)
     return tidings_view(state)
 
 
@@ -7797,6 +7812,8 @@ def rate_tiding(card: str, rating, note) -> dict:
             found["note"] = words or None
             save_tidings(state)
             tidings_log("rating", rating=found["rating"], note=found["note"], **card_record(found))
+            if mod := _fork_custom():
+                mod.on_tiding_feedback(found, rating=found["rating"], note=found["note"])
     return tidings_view(state)
 
 
@@ -7876,6 +7893,10 @@ def tidings_material(state: dict, now: float | None = None) -> tuple[str, list[s
     for name, heading in (("health", "Apple Health, by day"), ("location", "Places, arriving and leaving")):
         if lines := device_lines(name, now):
             parts.append(f"## {heading}\n" + "\n".join(lines))
+    # fork: ground background discovery with live home/car/people/parcels/gate context
+    if mod := _fork_custom():
+        if extra := mod.tidings_context(now=now):
+            parts.append(extra)
     return "\n\n".join(parts), bots, opens
 
 
@@ -8104,15 +8125,26 @@ def keep_photo(address: str, key: str) -> str | None:
     handle, raw = tempfile.mkstemp(dir=TIDING_IMAGES, suffix=".in")
     with os.fdopen(handle, "wb") as file:
         file.write(got[0])
+    # fork: Linux fallback via Pillow when macOS /usr/bin/sips is unavailable
+    target = TIDING_IMAGES / name
     try:
-        done = subprocess.run(["/usr/bin/sips", "-s", "format", "jpeg", "-s", "formatOptions", "70",
-                               "-Z", str(TIDING_IMAGE_WIDTH), raw, "--out", str(TIDING_IMAGES / name)],
-                              capture_output=True, timeout=30)
-    except (OSError, subprocess.SubprocessError):
-        return None
+        if pathlib.Path("/usr/bin/sips").exists():
+            done = subprocess.run(["/usr/bin/sips", "-s", "format", "jpeg", "-s", "formatOptions", "70",
+                                   "-Z", str(TIDING_IMAGE_WIDTH), raw, "--out", str(target)],
+                                  capture_output=True, timeout=30)
+            ok = done.returncode == 0 and target.is_file()
+        else:
+            from PIL import Image
+            with Image.open(raw) as img:
+                img = img.convert("RGB")
+                img.thumbnail((TIDING_IMAGE_WIDTH, TIDING_IMAGE_WIDTH))
+                img.save(target, format="JPEG", quality=70)
+            ok = target.is_file()
+    except Exception:
+        ok = False
     finally:
         pathlib.Path(raw).unlink(missing_ok=True)
-    return name if done.returncode == 0 and (TIDING_IMAGES / name).is_file() else None
+    return name if ok else None
 
 
 def contacts_in(found) -> list[dict]:
@@ -8309,6 +8341,9 @@ def run_tidings(run=subprocess.run) -> None:
             else:
                 fresh.append(card)
         kept = [card for card in state["cards"] if now - float(card.get("at") or 0) < TIDINGS_DAYS * 86400]
+        # fork: screen discovered Tidings cards through gate + rubric judge (gated items go to Held Back)
+        if fresh and (mod := _fork_custom()):
+            fresh, _held = mod.screen_tidings(fresh, source="tidings", now=now)
         state["cards"] = (fresh + kept)[:TIDINGS_KEPT]
         state["ran"], state["problem"] = now, problem
         save_tidings(state)
@@ -8845,9 +8880,14 @@ def run_signals(now: float | None = None, gog=None, run=subprocess.run, alert=No
             latest["cards"] = ([card] + latest["cards"])[:TIDINGS_KEPT]
             save_tidings(latest)
         made += 1
+        # fork: screen live signal cards through gate before notifying loudly
+        gated_out = False
+        if mod := _fork_custom():
+            passed, _held = mod.screen_tidings([card], source="signals", now=now)
+            gated_out = not passed
         with signal_lock:
             state = signals_state(now)
-            loud = item["notify"] and not quiet_hours(now) and len(state["notified"]) < SIGNAL_NOTIFY_DAY
+            loud = item["notify"] and not gated_out and not quiet_hours(now) and len(state["notified"]) < SIGNAL_NOTIFY_DAY
             if loud:
                 state["notified"].append(now)
                 write_json(SIGNALS_STATE, state)
@@ -9667,6 +9707,10 @@ def overview_material(state: dict, now: float | None = None) -> str:
             break
         room -= len(part)
         parts.append(part)
+    # fork: include open parcels & home/car context in cross-bot Overview
+    if mod := _fork_custom():
+        if extra := mod.tidings_context(now=now):
+            parts.append(extra[:max(0, min(len(extra), 2000))])
     return "\n\n".join(parts)
 
 
@@ -10098,11 +10142,23 @@ def small_avatar(home: pathlib.Path) -> str | None:
     source = home / "assets" / "avatar.png"
     if not source.exists():
         return None
+    # fork: Linux fallback via Pillow when macOS `sips` is unavailable
+    has_sips = bool(shutil.which("sips"))
     with tempfile.TemporaryDirectory() as folder:
         target = pathlib.Path(folder) / "face.png"
         for size, kind in (("96", "png"), ("80", "png"), ("64", "png"), ("48", "png")):
-            subprocess.run(["sips", "-Z", size, "-s", "format", kind, str(source), "--out", str(target)],
-                           capture_output=True, timeout=10)
+            if has_sips:
+                subprocess.run(["sips", "-Z", size, "-s", "format", kind, str(source), "--out", str(target)],
+                               capture_output=True, timeout=10)
+            else:
+                try:
+                    from PIL import Image
+                    px = int(size)
+                    with Image.open(source) as img:
+                        img.thumbnail((px, px))
+                        img.save(target, format="PNG", optimize=True)
+                except Exception:
+                    return None
             if target.exists() and target.stat().st_size <= MAX_PUSH_IMAGE:
                 return base64.b64encode(target.read_bytes()).decode()
     return None
@@ -10128,6 +10184,7 @@ def push(profile: str, reply: str, data: dict | None = None, category: str | Non
     refused: set[str] = set()
     reached: set[str] = set()
     relay_tokens: dict[str, str] = {}
+    custom_mod = _fork_custom()
     for device in load_devices():
         if is_muted(device, profile, routine):
             continue
@@ -10138,6 +10195,8 @@ def push(profile: str, reply: str, data: dict | None = None, category: str | Non
                 relay_tokens[device["token"]] = device["relay_token"]
             if status == "410":
                 gone.add(device["token"])
+            if custom_mod:
+                custom_mod.record_push(profile, title, str(status) == "200", status_code=str(status), device_id=str(device.get("token", ""))[:12])
             print(f"push {profile}: {status}", flush=True)
             continue
         host = "api.sandbox.push.apple.com" if device.get("sandbox") else "api.push.apple.com"
@@ -10155,6 +10214,8 @@ def push(profile: str, reply: str, data: dict | None = None, category: str | Non
             refused.add(device["token"])
         elif status == "200":
             reached.add(device["token"])
+        if custom_mod:
+            custom_mod.record_push(profile, title, status == "200", status_code=f"{status} {reason}".strip(), device_id=str(device.get("token", ""))[:12])
         print(f"push {profile}: {status}{' ' + reason if reason else ''}", flush=True)
     settle_devices(gone, relay_tokens, refused, reached)
 
@@ -12577,4 +12638,7 @@ if __name__ == "__main__":
     threading.Thread(target=signals_loop, daemon=True).start()
     threading.Thread(target=tidy_loop, daemon=True).start()
     threading.Thread(target=bot_browser_loop, daemon=True).start()
+    # fork: start Jarrekstar custom home/car/parcels/places/gate loop & install Home Hub assets
+    if mod := _fork_custom():
+        mod.start(sys.modules[__name__])
     Server(("127.0.0.1", HTTP_PORT), Handler).serve_forever()

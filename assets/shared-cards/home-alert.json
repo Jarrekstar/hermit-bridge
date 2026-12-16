@@ -1,0 +1,46 @@
+{
+  "description": "Deterministic home, car, weather, or host rule alert that updates in place by rule id.",
+  "app": "Home",
+  "id": "home-{{rule_id}}",
+  "title": "{{title}}",
+  "subtitle": "{{summary}}",
+  "info": true,
+  "blocks": [
+    {
+      "type": "chips",
+      "items": [
+        { "text": "{{severity}}", "tint": "{{tint}}" },
+        { "text": "{{duration}}", "tint": "gray" }
+      ]
+    },
+    {
+      "type": "fields",
+      "items": [
+        { "label": "Sensor", "value": "{{sensor}}" },
+        { "label": "Reading", "value": "{{reading}}" }
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "label": "Check",
+      "style": "primary",
+      "message": "Check {{sensor}} ({{title}}) and suggest what to do."
+    },
+    {
+      "label": "Snooze 2h",
+      "style": "secondary",
+      "message": "Snooze the {{title}} alert for 2 hours."
+    }
+  ],
+  "sample": {
+    "rule_id": "garage-open",
+    "title": "Garage door open",
+    "summary": "No one detected in the garage",
+    "severity": "Attention",
+    "tint": "orange",
+    "duration": "18 min",
+    "sensor": "cover.garage_door",
+    "reading": "open"
+  }
+}

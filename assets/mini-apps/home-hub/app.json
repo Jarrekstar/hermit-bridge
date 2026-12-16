@@ -1,0 +1,8 @@
+{
+  "title": "Home Hub",
+  "icon": "shippingbox.fill",
+  "server": {
+    "command": ["python3", "server.py"],
+    "secrets": []
+  }
+}
