@@ -45,6 +45,10 @@ hermes hermit setup --managed-service --allow-lan-http --url http://192.168.1.10
 
 This path checks the existing bridge, requires an existing default API key and no other profile keys, and does not install services, modify profiles, or restart the gateway. Use a Hermit build that shows **Allow HTTP for this server**. Host proxy and service files are deployment-specific and are not installed by the plugin. For an existing pairing, an operator can provide `HERMIT_ALLOWED_PROFILES` (comma-separated profile names) in the bridge service environment; the default profile is always included. `HERMIT_DEFAULT_ONLY=1` overrides that list. Each additional bot needs its own working Hermes API configuration.
 
+### Tidings helper credentials
+
+Tidings creates its helper under the bridge's selected `HERMES_HOME`. It initializes the helper with the default model and provider without cloning the owner's credentials, skills, or connectors. If the provider requires a profile-local key, provision only that model provider credential for `tidings` through your deployment's secret-management flow. Gmail authorization is separate: configure the bridge's `gog` store with the Gmail read-only scope for live mail notices, then turn on **Notice as it happens** and **Watching → Mail**. Do not copy the default profile's `.env` into the helper.
+
 ## Where the fork touches upstream files
 
 All custom logic lives in `bridge/custom/` and `assets/`. Upstream edits are marked `# fork:`:

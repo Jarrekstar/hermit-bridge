@@ -7590,7 +7590,8 @@ def tidings_view(state: dict | None = None) -> dict:
 
 
 def hermes_env() -> dict:
-    return {key: value for key, value in os.environ.items() if key not in ("HERMES_DISABLE_LAZY_INSTALLS", "HERMES_HOME")}
+    # The CLI resolves -p and creates profiles relative to the same install as this bridge.
+    return {key: value for key, value in os.environ.items() if key != "HERMES_DISABLE_LAZY_INSTALLS"} | {"HERMES_HOME": str(HOME)}
 
 
 def strip_tidings_profile(home: pathlib.Path) -> None:
@@ -7600,6 +7601,8 @@ def strip_tidings_profile(home: pathlib.Path) -> None:
     config = read_yaml(path)
     config["mcp_servers"] = {}
     config["plugins"] = {"enabled": [], "disabled": []}
+    if model := default_model():
+        config["model"] = {"default": model["model"], "provider": model["provider"]}
     toolsets = config.get("platform_toolsets") if isinstance(config.get("platform_toolsets"), dict) else {}
     config["platform_toolsets"] = {name: [] for name in toolsets} | {"cli": ["web"]}
     temporary = path.with_suffix(".yaml.app-bridge")
@@ -7617,7 +7620,7 @@ def strip_tidings_profile(home: pathlib.Path) -> None:
 
 
 def ensure_tidings(run=subprocess.run) -> None:
-    """Makes the bot the first time Tidings is switched on. It copies the main bot for its model sign-in."""
+    """Creates an isolated helper; its CLI calls select the main model without cloning the owner's profile."""
     home = tidings_home()
     if home.is_dir():
         # Made, but perhaps never stripped: a failure between the two would leave it with the main bot's
@@ -7625,7 +7628,7 @@ def ensure_tidings(run=subprocess.run) -> None:
         if not (home / TIDINGS_STRIPPED).exists():
             strip_tidings_profile(home)
         return
-    done = run([hermes_binary(), "profile", "create", TIDINGS, "--clone-from", "default", "--no-alias",
+    done = run([hermes_binary(), "profile", "create", TIDINGS, "--no-credentials", "--no-skills", "--no-alias",
                 "--description", "Writes the cards in Hermit's Tidings feed from what the owner allows. Contacts no one."],
                capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL, env=hermes_env())
     if done.returncode != 0 or not home.is_dir():
