@@ -1,0 +1,42 @@
+{
+  "description": "Learned Home Assistant household routine offer with live pre-check and quick Run or Skip actions.",
+  "app": "Home",
+  "id": "routine-{{routine_id}}",
+  "title": "{{title}}",
+  "subtitle": "{{pattern}}",
+  "blocks": [
+    {
+      "type": "fields",
+      "items": [
+        { "label": "Device", "value": "{{device}}" },
+        { "label": "Action", "value": "{{action}}" },
+        { "label": "Current state", "value": "{{current_state}}" }
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "label": "Run Now",
+      "style": "primary",
+      "message": "Run the household routine: {{action}} on {{device}}."
+    },
+    {
+      "label": "Not Tonight",
+      "style": "secondary",
+      "message": "Skip the {{title}} routine for tonight."
+    },
+    {
+      "label": "Don't Suggest",
+      "style": "secondary",
+      "message": "Stop suggesting the {{title}} routine using redde_wish."
+    }
+  ],
+  "sample": {
+    "routine_id": "living-room-dim",
+    "title": "Evening living room lights",
+    "pattern": "Usually around 21:30 on weekdays",
+    "device": "light.living_room",
+    "action": "Turn off",
+    "current_state": "on"
+  }
+}

@@ -1,0 +1,544 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Home Hub</title>
+  <style>
+    :root {
+      font-family: -apple-system, system-ui, sans-serif;
+      color-scheme: light dark;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 12px 16px calc(20px + env(safe-area-inset-bottom));
+      background: var(--hermit-bg);
+      color: var(--hermit-text);
+      font-size: 15px;
+      line-height: 1.4;
+    }
+    .top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .loc-pill {
+      font-size: 13px;
+      color: var(--hermit-secondary);
+      padding: 6px 10px;
+      border-radius: 999px;
+      background: var(--hermit-surface);
+      border: 1px solid var(--hermit-separator);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 72%;
+    }
+    .tabs {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      margin-bottom: 14px;
+    }
+    .tab {
+      min-height: 44px;
+      padding: 8px 6px;
+      border-radius: 12px;
+      font-size: 14px;
+      font-weight: 600;
+      background: var(--hermit-surface);
+      color: var(--hermit-text);
+      border: 1px solid var(--hermit-separator);
+      cursor: pointer;
+    }
+    .tab.active {
+      background: var(--hermit-accent);
+      color: var(--hermit-on-accent);
+      border-color: var(--hermit-accent);
+    }
+    .card {
+      background: var(--hermit-surface);
+      border: 1px solid var(--hermit-separator);
+      border-radius: 14px;
+      padding: 14px;
+      margin-bottom: 10px;
+    }
+    .card.near {
+      border-color: var(--hermit-success);
+    }
+    .card.alert {
+      border-color: var(--hermit-danger);
+    }
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .title {
+      font-size: 16px;
+      font-weight: 700;
+    }
+    .sub {
+      font-size: 13px;
+      color: var(--hermit-secondary);
+      margin-top: 2px;
+    }
+    .code-box {
+      margin: 10px 0;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: var(--hermit-bg);
+      border: 1px solid var(--hermit-separator);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .code-val {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+    }
+    .actions {
+      display: flex;
+      gap: 8px;
+      margin-top: 10px;
+      flex-wrap: wrap;
+    }
+    button.btn-primary {
+      min-height: 44px;
+      padding: 0 14px;
+      border-radius: 12px;
+      border: 0;
+      font-size: 15px;
+      font-weight: 600;
+      background: var(--hermit-accent);
+      color: var(--hermit-on-accent);
+      cursor: pointer;
+    }
+    button.btn-quiet {
+      min-height: 44px;
+      padding: 0 14px;
+      border-radius: 12px;
+      font-size: 14px;
+      font-weight: 600;
+      background: var(--hermit-surface);
+      color: var(--hermit-text);
+      border: 1px solid var(--hermit-separator);
+      cursor: pointer;
+    }
+    .badge {
+      font-size: 12px;
+      font-weight: 600;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: var(--hermit-bg);
+      border: 1px solid var(--hermit-separator);
+      color: var(--hermit-secondary);
+    }
+    .badge.good {
+      color: var(--hermit-success);
+      border-color: var(--hermit-success);
+    }
+    .badge.warn {
+      color: var(--hermit-danger);
+      border-color: var(--hermit-danger);
+    }
+    .section-hdr {
+      font-size: 13px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--hermit-secondary);
+      margin: 14px 2px 8px;
+    }
+    .form-col {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    input[type="text"] {
+      width: 100%;
+      min-height: 44px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--hermit-separator);
+      background: var(--hermit-bg);
+      color: var(--hermit-text);
+      font-size: 15px;
+    }
+    .dial-row {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 6px;
+      margin-top: 8px;
+    }
+    .empty {
+      color: var(--hermit-secondary);
+      font-size: 14px;
+      padding: 14px 4px;
+    }
+    .foot {
+      margin-top: 16px;
+      font-size: 12px;
+      color: var(--hermit-secondary);
+      text-align: center;
+    }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div class="top">
+    <div id="locPill" class="loc-pill">Locating…</div>
+    <button id="refreshBtn" class="btn-quiet" type="button">Refresh</button>
+  </div>
+
+  <div class="tabs">
+    <button class="tab active" data-tab="parcels" type="button">Parcels</button>
+    <button class="tab" data-tab="ideas" type="button">Ideas &amp; Gate</button>
+    <button class="tab" data-tab="home" type="button">Home &amp; Car</button>
+  </div>
+
+  <div id="banner" class="card alert hidden"></div>
+
+  <section id="tab-parcels"></section>
+  <section id="tab-ideas" class="hidden"></section>
+  <section id="tab-home" class="hidden"></section>
+
+  <div id="foot" class="foot">Loading…</div>
+
+  <script>
+    let currentTab = "parcels";
+    let appState = null;
+
+    function haptic() {
+      try { window.hermit && window.hermit.haptic && window.hermit.haptic(); } catch (_) {}
+    }
+
+    function el(tag, cls, text) {
+      const node = document.createElement(tag);
+      if (cls) node.className = cls;
+      if (text !== undefined && text !== null) node.textContent = String(text);
+      return node;
+    }
+
+    function fmtDist(m) {
+      if (m === null || m === undefined) return "";
+      return m < 1000 ? `${m} m` : `${(m / 1000).toFixed(1)} km`;
+    }
+
+    function showBanner(msg) {
+      const b = document.getElementById("banner");
+      if (!msg) { b.classList.add("hidden"); b.textContent = ""; return; }
+      b.textContent = msg;
+      b.classList.remove("hidden");
+    }
+
+    async function postApi(path, payload) {
+      haptic();
+      showBanner("");
+      try {
+        const res = await fetch(path, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload || {})
+        });
+        const data = await res.json();
+        if (!res.ok) { showBanner(data.error || "Request failed"); return; }
+        if (data.state) { appState = data.state; render(); }
+      } catch (_) {
+        showBanner("Couldn't reach Home Hub server.");
+      }
+    }
+
+    function renderParcels(root, state) {
+      root.replaceChildren();
+      root.appendChild(el("div", "section-hdr", `Open Parcels (${(state.parcels || []).length})`));
+      if (!(state.parcels || []).length) {
+        root.appendChild(el("div", "empty", "No open parcel pickups right now."));
+      }
+      for (const p of state.parcels || []) {
+        const card = el("div", "card" + (p.near ? " near" : ""));
+        const top = el("div", "row");
+        top.appendChild(el("div", "title", `${p.courier}${p.state === "ready_unpaid" ? " (Pay at locker)" : ""}`));
+        const dist = fmtDist(p.distance_m);
+        if (dist) {
+          top.appendChild(el("span", "badge" + (p.near ? " good" : ""), p.near ? `Here · ${dist}` : dist));
+        }
+        card.appendChild(top);
+        if (p.locker || p.address) {
+          card.appendChild(el("div", "sub", [p.locker, p.address].filter(Boolean).join(" · ")));
+        }
+        if (p.deadline_text || p.hours_left !== null) {
+          const left = p.hours_left !== null ? ` (${p.hours_left}h left)` : "";
+          const badge = el("div", "sub", `Deadline: ${p.deadline_text || ""}${left}`);
+          card.appendChild(badge);
+        }
+        const code = p.code || p.pay_code;
+        if (code) {
+          const box = el("div", "code-box");
+          box.appendChild(el("div", "code-val", code));
+          const copyBtn = el("button", "btn-quiet", "Copy");
+          copyBtn.type = "button";
+          copyBtn.onclick = async () => {
+            haptic();
+            try { await navigator.clipboard.writeText(code); copyBtn.textContent = "Copied"; }
+            catch (_) { copyBtn.textContent = code; }
+          };
+          box.appendChild(copyBtn);
+          card.appendChild(box);
+        }
+        const acts = el("div", "actions");
+        const doneBtn = el("button", "btn-primary", "Mark Collected");
+        doneBtn.type = "button";
+        doneBtn.onclick = () => postApi("api/parcels/collect", { id: p.id });
+        acts.appendChild(doneBtn);
+        card.appendChild(acts);
+        root.appendChild(card);
+      }
+
+      root.appendChild(el("div", "section-hdr", `Place-Pinned Errands (${(state.errands || []).length})`));
+      for (const grp of state.errands || []) {
+        const card = el("div", "card" + (grp.near ? " near" : ""));
+        const top = el("div", "row");
+        top.appendChild(el("div", "title", grp.place || grp.list_title));
+        const dist = fmtDist(grp.distance_m);
+        if (dist) top.appendChild(el("span", "badge" + (grp.near ? " good" : ""), dist));
+        card.appendChild(top);
+        for (const item of grp.items || []) {
+          const r = el("div", "row");
+          r.style.marginTop = "8px";
+          r.appendChild(el("div", "", item.text));
+          const btn = el("button", "btn-quiet", "Done");
+          btn.type = "button";
+          btn.onclick = () => postApi("api/errands/done", { list_id: grp.list_id, item_id: item.id });
+          r.appendChild(btn);
+          card.appendChild(r);
+        }
+        root.appendChild(card);
+      }
+
+      const drifts = state.parcel_drift || [];
+      if (drifts.length || state.repair_proposals) {
+        const dc = el("div", "card alert");
+        dc.appendChild(el("div", "title", `Courier layout drift (${drifts.length})`));
+        for (const d of drifts) {
+          const miss = (d.missing || []).join(", ") || "unparsed";
+          dc.appendChild(el("div", "sub", `${d.courier}: missing ${miss} (${d.count}x)`));
+        }
+        if (state.repair_proposals) {
+          dc.appendChild(el("div", "sub", `${state.repair_proposals} self-repair proposal(s) waiting`));
+        }
+        root.appendChild(dc);
+      }
+
+      const addCard = el("div", "card");
+      addCard.appendChild(el("div", "title", "Add Place Errand"));
+      const form = el("div", "form-col");
+      form.style.marginTop = "8px";
+      const txtIn = el("input"); txtIn.type = "text"; txtIn.placeholder = "What to pick up or do…";
+      const plcIn = el("input"); plcIn.type = "text"; plcIn.placeholder = "Where (e.g. Aldi, Budaörs Tesco)…";
+      const addBtn = el("button", "btn-primary", "Pin Errand");
+      addBtn.type = "button";
+      addBtn.onclick = () => {
+        if (!txtIn.value.trim() || !plcIn.value.trim()) { showBanner("Enter both errand and place."); return; }
+        postApi("api/errands/add", { text: txtIn.value.trim(), place: plcIn.value.trim() });
+        txtIn.value = ""; plcIn.value = "";
+      };
+      form.append(txtIn, plcIn, addBtn);
+      addCard.appendChild(form);
+      root.appendChild(addCard);
+    }
+
+    function renderIdeas(root, state) {
+      root.replaceChildren();
+      const g = state.gate || {};
+      const ctrl = el("div", "card");
+      const top = el("div", "row");
+      top.appendChild(el("div", "title", "Proactive Gate"));
+      top.appendChild(el("span", "badge", `Today: ${g.used || 0} / ${g.budget || 0} loud`));
+      ctrl.appendChild(top);
+
+      const dialRow = el("div", "dial-row");
+      for (const lvl of ["off", "less", "normal", "more"]) {
+        const b = el("button", g.dial === lvl ? "btn-primary" : "btn-quiet", lvl);
+        b.type = "button";
+        b.onclick = () => postApi("api/gate/config", { dial: lvl });
+        dialRow.appendChild(b);
+      }
+      ctrl.appendChild(dialRow);
+
+      const toggleRow = el("div", "actions");
+      const killBtn = el("button", "btn-quiet", g.enabled ? "Pause Gate (Fail Open)" : "Enable Gate");
+      killBtn.type = "button";
+      killBtn.onclick = () => postApi("api/gate/config", { enabled: !g.enabled });
+      toggleRow.appendChild(killBtn);
+      ctrl.appendChild(toggleRow);
+      root.appendChild(ctrl);
+
+      const held = g.held_back || [];
+      root.appendChild(el("div", "section-hdr", `Held Back Quietly (${held.length})`));
+      if (!held.length) root.appendChild(el("div", "empty", "Nothing held back right now."));
+      for (const item of held) {
+        const card = el("div", "card");
+        card.appendChild(el("div", "title", item.title));
+        if (item.body) card.appendChild(el("div", "sub", item.body));
+        const acts = el("div", "actions");
+        if (item.request) {
+          const go = el("button", "btn-primary", "Do It");
+          go.type = "button";
+          go.onclick = () => {
+            haptic();
+            if (window.hermit && window.hermit.send) window.hermit.send(item.request);
+          };
+          acts.appendChild(go);
+        }
+        const dim = el("button", "btn-quiet", "Dismiss");
+        dim.type = "button";
+        dim.onclick = () => postApi("api/held/dismiss", { id: item.id });
+        acts.appendChild(dim);
+        card.appendChild(acts);
+        root.appendChild(card);
+      }
+
+      const traces = (g.trace || []).slice(0, 10);
+      root.appendChild(el("div", "section-hdr", `Recent Gate Decisions (${traces.length})`));
+      for (const tr of traces) {
+        const card = el("div", "card");
+        const titles = (tr.titles || [tr.title]).filter(Boolean).join(" · ") || tr.kind || "decision";
+        card.appendChild(el("div", "title", titles));
+        const meta = [tr.route, tr.reason, tr.judge ? `judge ${tr.judge}` : ""].filter(Boolean).join(" · ");
+        if (meta) card.appendChild(el("div", "sub", meta));
+        root.appendChild(card);
+      }
+    }
+
+    function renderHome(root, state) {
+      root.replaceChildren();
+      const h = state.home || {};
+      const alerts = h.alerts || [];
+      if (alerts.length) {
+        root.appendChild(el("div", "section-hdr", `Active Home Alerts (${alerts.length})`));
+        for (const a of alerts) {
+          const card = el("div", "card alert");
+          card.appendChild(el("div", "title", a.title));
+          if (a.rule) card.appendChild(el("div", "sub", a.rule));
+          const acts = el("div", "actions");
+          const snooze = el("button", "btn-quiet", "Snooze 2h");
+          snooze.type = "button";
+          snooze.onclick = () => postApi("api/rules/snooze", { id: a.id, hours: 2 });
+          acts.appendChild(snooze);
+          card.appendChild(acts);
+          root.appendChild(card);
+        }
+      }
+
+      const offers = h.household_offers || [];
+      if (offers.length) {
+        root.appendChild(el("div", "section-hdr", `Household Routines (${offers.length})`));
+        for (const o of offers) {
+          const card = el("div", "card");
+          card.appendChild(el("div", "title", o.question));
+          const acts = el("div", "actions");
+          const runBtn = el("button", "btn-primary", "Run Now");
+          runBtn.type = "button";
+          runBtn.onclick = () => {
+            haptic();
+            if (window.hermit && window.hermit.send) window.hermit.send(o.request);
+          };
+          const skipBtn = el("button", "btn-quiet", "Skip");
+          skipBtn.type = "button";
+          skipBtn.onclick = () => postApi("api/household/skip", { question: o.question });
+          acts.append(runBtn, skipBtn);
+          card.appendChild(acts);
+          root.appendChild(card);
+        }
+      }
+
+      root.appendChild(el("div", "section-hdr", "Car & Home Facts"));
+      const carEntries = Object.entries(h.car || {});
+      const carCard = el("div", "card");
+      carCard.appendChild(el("div", "title", carEntries.length ? "TeslaMate Live" : "TeslaMate (No recent MQTT)"));
+      for (const [k, v] of carEntries.slice(0, 8)) {
+        const val = (v && typeof v === "object") ? v.value : v;
+        carCard.appendChild(el("div", "sub", `${k.replace(/^tesla:/, "")}: ${val}`));
+      }
+      root.appendChild(carCard);
+
+      const factCard = el("div", "card");
+      factCard.appendChild(el("div", "title", `Home Assistant (${h.facts_count || 0} facts · ${h.routines_count || 0} routines)`));
+      for (const [k, v] of Object.entries(h.sample_facts || {}).slice(0, 10)) {
+        const val = (v && typeof v === "object") ? v.value : v;
+        factCard.appendChild(el("div", "sub", `${k}: ${val}`));
+      }
+      root.appendChild(factCard);
+
+      const ppl = h.people || [];
+      if (ppl.length) {
+        root.appendChild(el("div", "section-hdr", "People"));
+        const pCard = el("div", "card");
+        for (const line of ppl) pCard.appendChild(el("div", "sub", line));
+        root.appendChild(pCard);
+      }
+
+      const fails = h.watch_failures || [];
+      if (fails.length) {
+        root.appendChild(el("div", "section-hdr", "Watch Health Warnings"));
+        for (const f of fails) {
+          const c = el("div", "card alert");
+          c.appendChild(el("div", "title", `${f.title} (${f.streak} failures)`));
+          root.appendChild(c);
+        }
+      }
+    }
+
+    function render() {
+      if (!appState) return;
+      const loc = appState.location || {};
+      const pill = document.getElementById("locPill");
+      pill.textContent = loc.place
+        ? `📍 ${loc.place}${loc.fresh ? "" : " (stale)"}`
+        : (loc.towns && loc.towns.length ? `📍 ${loc.towns[0]}` : "📍 No fresh fix");
+
+      renderParcels(document.getElementById("tab-parcels"), appState);
+      renderIdeas(document.getElementById("tab-ideas"), appState);
+      renderHome(document.getElementById("tab-home"), appState);
+
+      const stamp = appState.updated ? new Date(appState.updated * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "—";
+      document.getElementById("foot").textContent = `Updated ${stamp}`;
+    }
+
+    async function refresh() {
+      try {
+        const res = await fetch("api/state");
+        if (!res.ok) throw new Error();
+        appState = await res.json();
+        showBanner("");
+        render();
+      } catch (_) {
+        showBanner("Home Hub server is offline or waiting for approval.");
+      }
+    }
+
+    for (const btn of document.querySelectorAll(".tab")) {
+      btn.onclick = () => {
+        haptic();
+        currentTab = btn.dataset.tab;
+        for (const b of document.querySelectorAll(".tab")) b.classList.toggle("active", b === btn);
+        for (const sec of ["parcels", "ideas", "home"]) {
+          document.getElementById(`tab-${sec}`).classList.toggle("hidden", sec !== currentTab);
+        }
+      };
+    }
+
+    document.getElementById("refreshBtn").onclick = () => postApi("api/refresh", {});
+    refresh();
+    setInterval(refresh, 20000);
+  </script>
+</body>
+</html>

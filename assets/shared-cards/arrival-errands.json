@@ -1,0 +1,46 @@
+{
+  "description": "Location-triggered arrival card listing parcels and errands pinned to the place you just reached.",
+  "app": "Places",
+  "id": "arrival-{{place_slug}}",
+  "title": "At {{place}}",
+  "subtitle": "{{distance}}",
+  "info": true,
+  "blocks": [
+    {
+      "type": "list",
+      "items": [
+        {
+          "each": "items",
+          "item": {
+            "title": "{{title}}",
+            "detail": "{{detail}}",
+            "trailing": "{{code}}",
+            "symbol": "shippingbox",
+            "tint": "green"
+          }
+        }
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "label": "All Done",
+      "style": "primary",
+      "message": "Mark my errands and parcels at {{place}} as done."
+    },
+    {
+      "label": "Later",
+      "style": "secondary",
+      "message": "Snooze the {{place}} arrival reminder for later."
+    }
+  ],
+  "sample": {
+    "place_slug": "budaors-auchan",
+    "place": "Budaörs Auchan",
+    "distance": "65 m away",
+    "items": [
+      { "title": "AlzaBox pickup", "detail": "Due Thu 18 Dec", "code": "482910" },
+      { "title": "FOXPOST Z-BOX", "detail": "Due Fri 19 Dec", "code": "910442" }
+    ]
+  }
+}

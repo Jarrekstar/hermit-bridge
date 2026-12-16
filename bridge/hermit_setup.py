@@ -22,7 +22,7 @@ from dataclasses import dataclass
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 
-HOME = pathlib.Path.home() / ".hermes"
+HOME = pathlib.Path(os.environ["HERMES_HOME"]).expanduser() if os.environ.get("HERMES_HOME") else pathlib.Path.home() / ".hermes"
 REPO = pathlib.Path(__file__).resolve().parent.parent
 LABEL = "ai.hermes.app-bridge"
 HTTPS_PORT = 8444
@@ -375,12 +375,53 @@ def proxy_trust(options, url: str, bridge) -> dict | None:
     return trust
 
 
+def private_http_origin(url: str) -> bool:
+    import ipaddress
+    from urllib.parse import urlsplit
+    try:
+        parsed = urlsplit(url)
+        addr = ipaddress.IPv4Address(parsed.hostname or "")
+        return (parsed.scheme == "http" and parsed.username is None and parsed.password is None
+                and parsed.path in ("", "/") and not parsed.query and not parsed.fragment
+                and (parsed.port is None or parsed.port > 0)
+                and any(addr in ipaddress.IPv4Network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
+    except ValueError:
+        return False
+
+
+def managed_setup(options, url: str) -> int:
+    import hermes_app_bridge as bridge
+    failures = []
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{BRIDGE_PORT}/health", timeout=3) as reply:
+            if json.load(reply) != {"status": "ok"}:
+                failures.append("managed bridge health check failed")
+    except (OSError, ValueError):
+        failures.append("managed bridge is not responding on loopback")
+    if not api_key(HOME):
+        failures.append("the default profile has no API key")
+    if any(api_key(path) for name, path in profiles(HOME).items() if name != "default"):
+        failures.append("another profile has an API key; refusing default-only pairing")
+    if failures:
+        for failure in failures:
+            print(f"  MISSING  {failure}")
+        return 1
+    print("  ok       Managed bridge and default profile")
+    if options.check or not confirm(f"Pair the default bot at {url}?", options.yes):
+        return 0
+    code = bridge.new_pair_code(url)
+    print(f"Address: {url}\nCode: {code}\nThe code works once and expires in 10 minutes.", flush=True)
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=f"Connect Hermit to the Hermes on this {HERE}.")
     parser.add_argument("--check", action="store_true", help="report what's ready and change nothing")
     parser.add_argument("--yes", action="store_true", help="don't ask before each change")
     parser.add_argument("--url", help="your own https:// address, instead of Tailscale")
     parser.add_argument("--no-restart", action="store_true", help="leave restarting the Hermes gateway to you")
+    parser.add_argument("--managed-service", action="store_true", help="pair the default bot using an already running bridge")
+    parser.add_argument("--allow-lan-http", action="store_true", help="explicitly allow a private IPv4 HTTP origin")
     parser.add_argument("--terminal", action="store_true",
                         help="choose the first device allowed the terminal, and change nothing else")
     proxy = parser.add_argument_group("pairing through a sign-in proxy, with no code")
@@ -399,6 +440,14 @@ def main() -> int:
         import hermes_app_bridge as bridge
         return allow_terminal(bridge)
     public_url = options.url.rstrip("/") if options.url else None
+    if options.managed_service:
+        if not (options.allow_lan_http and options.url and private_http_origin(options.url)):
+            parser.error("--managed-service requires --allow-lan-http and an explicit private IPv4 HTTP origin")
+        if options.proxy_allow or options.proxy_off or options.proxy_jwks or options.proxy_email_header:
+            parser.error("managed LAN setup uses one-time pairing, not proxy sign-in")
+        return managed_setup(options, public_url)
+    if options.allow_lan_http:
+        parser.error("--allow-lan-http requires --managed-service")
     if public_url and not public_url.startswith("https://"):
         print("Your address has to start with https://.")
         return 1
