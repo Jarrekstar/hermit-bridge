@@ -34,6 +34,17 @@ hermes hermit setup
 - **Home Hub Mini App:** Auto-installed into `~/.hermes/hermit/apps/home-hub/` and symlinked into every named profile under `~/.hermes/profiles/*/hermit/apps/home-hub/` on bridge start. Open **Home Hub** in Hermit once and tap **Allow server** to enable the local API, parcel drift monitor, alert snooze, household routine controls, and pinned Status Bar.
 - **Linux optional dependency:** `pip install pillow` (in Hermes's Python env) enables Tidings photos & push avatars without macOS `sips`.
 
+### Optional: managed bridge on a private IPv4 LAN
+
+For an already-supervised bridge (for example, in Docker), put a LAN-only HTTP reverse proxy in front of it. Route `/app/` to the bridge on port `8650`, stripping the `/app` prefix; route `/health` and `/v1/` to the default Hermes API on port `8642`. Preserve auth and streaming. Bind just to the LAN interface and limit clients to the trusted subnet; HTTP sends credentials unencrypted. Do not forward this listener from the WAN.
+
+```bash
+hermes hermit setup --managed-service --allow-lan-http --url http://192.168.1.10:8650 --check
+hermes hermit setup --managed-service --allow-lan-http --url http://192.168.1.10:8650 --yes
+```
+
+This path checks the existing bridge, requires an existing default API key and no other profile keys, and does not install services, modify profiles, or restart the gateway. Use a Hermit build that shows **Allow HTTP for this server**. Host proxy and service files are deployment-specific and are not installed by the plugin. For an existing pairing, an operator can provide `HERMIT_ALLOWED_PROFILES` (comma-separated profile names) in the bridge service environment; the default profile is always included. `HERMIT_DEFAULT_ONLY=1` overrides that list. Each additional bot needs its own working Hermes API configuration.
+
 ## Where the fork touches upstream files
 
 All custom logic lives in `bridge/custom/` and `assets/`. Upstream edits are marked `# fork:`:

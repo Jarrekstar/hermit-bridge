@@ -71,7 +71,7 @@ except ImportError:
             writer.dump(value, out)
             return out.getvalue()
 
-HOME = pathlib.Path.home() / ".hermes"
+HOME = pathlib.Path(os.environ["HERMES_HOME"]).expanduser() if os.environ.get("HERMES_HOME") else pathlib.Path.home() / ".hermes"
 STATE = HOME / "app-bridge"
 DEVICES = STATE / "devices.json"
 APNS_CONFIG = STATE / "apns.json"
@@ -200,11 +200,16 @@ PROFILE_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 
 def homes() -> dict[str, pathlib.Path]:
     found = {"default": HOME}
+    if os.environ.get("HERMIT_DEFAULT_ONLY") == "1":
+        return found
+    configured = os.environ.get("HERMIT_ALLOWED_PROFILES")
+    allowed = None if configured is None else {name.strip() for name in configured.split(",")}
     folder = HOME / "profiles"
     # A Hermes with only its default bot has no profiles folder at all.
     for path in sorted(folder.iterdir()) if folder.is_dir() else []:
         # Tidings has a bot of its own behind the feed. It isn't one of yours to chat with.
-        if PROFILE_NAME.fullmatch(path.name) and (path / ".env").exists() and path.name != TIDINGS:
+        if (PROFILE_NAME.fullmatch(path.name) and (path / ".env").exists() and path.name != TIDINGS
+                and (allowed is None or path.name in allowed)):
             found[path.name] = path
     return found
 
