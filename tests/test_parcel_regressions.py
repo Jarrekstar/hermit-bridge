@@ -146,6 +146,22 @@ To: Family <family@example.org>
 
 
 class ParcelIdentityTests(unittest.TestCase):
+    def test_conflicting_existing_key_cannot_be_overwritten(self):
+        from unittest.mock import patch
+        incoming = {'courier': 'GLS', 'status': 'waiting', 'kind': 'waiting', 'parcel_id': 'NEW-456', 'ids': ['NEW-456'], 'mail_id': 'new-mail'}
+        key = parcels._parcel_key(incoming)
+        with tempfile.TemporaryDirectory() as tmp:
+            h = Path(tmp)
+            state = parcels.load(h)
+            state['parcels'][key] = {'courier': 'GLS', 'status': 'collected', 'parcel_id': 'OLD-123', 'ids': ['OLD-123']}
+            parcels._save(h, state)
+            with patch.object(parcellayouts, 'read', return_value=incoming):
+                parcels.ingest(h, {'id': 'new-mail'}, '', now=1797437000)
+            after = parcels.load(h)['parcels']
+            self.assertEqual(after[key]['status'], 'collected')
+            self.assertEqual(after[key]['parcel_id'], 'OLD-123')
+            self.assertTrue(any(r.get('parcel_id') == 'NEW-456' for r in after.values()))
+
     def test_collection_without_shared_identity_does_not_close_only_open_parcel(self):
         existing = {"one": {"courier": "FOXPOST", "status": "ready", "parcel_id": "KNOWN-123"}}
         incoming = {"courier": "FOXPOST", "status": "collected", "kind": "collected", "ids": []}

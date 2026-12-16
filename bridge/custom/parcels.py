@@ -485,6 +485,17 @@ def ingest(home: Path, message: dict, text: str, now: float | None = None, get=N
 
         if key is None:
             key = _parcel_key(parsed)
+            if key in parcels_map:
+                # _find_match rejected the existing record: never overwrite it just
+                # because the derived storage key happens to collide.
+                base = key + ':collision:' + hashlib.sha256(
+                    json.dumps(parsed, sort_keys=True, ensure_ascii=False, default=str).encode()
+                ).hexdigest()[:12]
+                key = base
+                suffix = 1
+                while key in parcels_map:
+                    key = f'{base}:{suffix}'
+                    suffix += 1
         record = dict(existing or {})
         was = record.get("status")
         record["key"] = key
