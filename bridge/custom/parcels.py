@@ -425,10 +425,12 @@ def ingest(home: Path, message: dict, text: str, now: float | None = None, get=N
     with _locked(home):
         state = load(home)
         parcels_map = state["parcels"]
-        if mail_id and mail_id in state['seen_mails'] and not force_reparse:
-            # A second ingestion path may render the same email differently.
-            # Do not let a new layout fingerprint revive an already seen alert.
-            return next((dict(r) for r in parcels_map.values() if r.get('mail_id') == mail_id), None)
+        if mail_id and not force_reparse:
+            # Retained evidence (including reconciled rows) can outlive the seen-ID cache.
+            # A different rendering of the same mail is not a new layout alert.
+            same_mail = next((r for r in parcels_map.values() if r.get('mail_id') == mail_id), None)
+            if same_mail is not None or mail_id in state['seen_mails']:
+                return dict(same_mail) if same_mail is not None else None
         key, existing = _find_match(parcels_map, parsed) if parsed.get("courier") else (None, None)
         status = parsed['status']
         if existing and existing.get('status') == 'superseded':
