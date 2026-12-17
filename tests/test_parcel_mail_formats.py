@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from bridge.custom import mail, parcel_history_cleanup, parcellayouts, parcels, places
+from bridge.custom import mail, parcellayouts, parcels, places
 
 
 FIXTURES = Path(__file__).parent / 'fixtures'
@@ -111,13 +111,13 @@ class MailFormatReplayTests(unittest.TestCase):
     def test_gls_replay_after_reconciliation_preserves_the_existing_pickup(self):
         state = parcels.load(self.home)
         state['parcels'] = {
-            'waiting': {'status': 'waiting', 'courier': 'GLS', 'ids': ['1234567890']},
-            'ready': {'status': 'ready', 'courier': 'GLS', 'code': '654321'},
+            'waiting': {'status': 'superseded', 'courier': 'GLS', 'ids': ['1234567890'],
+                        'superseded_by': 'ready', 'superseded_at': NOW},
+            'ready': {'status': 'ready', 'courier': 'GLS', 'code': '654321',
+                      'ids': ['1234567890'], 'parcel_id': '1234567890'},
             'old': {'status': 'expired', 'courier': 'GLS', 'ids': ['9876543210']},
         }
-        reconciled, changes = parcel_history_cleanup.plan(state, parcellayouts.load(self.home)[0], GLS, NOW)
-        self.assertEqual(len(changes), 1)
-        parcels._save(self.home, reconciled)
+        parcels._save(self.home, state)
         raw = {'id': 'example-reconciled', 'from': GLS['message']['address'],
                'subject': GLS['message']['subject'], 'body': gls_html()}
         self.assertEqual(scan(self.home, raw), {'scanned': 1, 'updated': 1})
@@ -136,8 +136,13 @@ class MailFormatReplayTests(unittest.TestCase):
         raw = {'id': 'example-drift', 'from': GLS['message']['address'],
                'subject': GLS['message']['subject'], 'body': gls_html()}
         self.assertEqual(scan(self.home, raw), {'scanned': 1, 'updated': 1})
-        self.assertEqual(parcels.dismiss_drift(self.home, 'GLS', now=NOW), 1)
         before = parcels.load(self.home)
+        self.assertEqual(len(before['drift']), 1)
+        fingerprint, drift = next(iter(before['drift'].items()))
+        drift.update(status='dismissed', dismissed_at=NOW)
+        before['outbox'] = [row for row in before['outbox']
+                            if not (row.get('kind') == 'drift' and row.get('fp') == fingerprint)]
+        parcels._save(self.home, before)
         # A second reader includes a footer label; it changes the layout fingerprint,
         # but not the account-scoped source message ID.
         message = {**GLS['message'], 'id': f'gmail:{ACCOUNT}:example-drift'}
