@@ -18,6 +18,11 @@ log = logging.getLogger("hermit_custom")
 
 TEXT_LIMIT = 24_000
 _INVISIBLE = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]")
+_HTML_START = re.compile(
+    r"\A[\s\ufeff]*(?:<!--.*?-->\s*)*"
+    r"(?:<!doctype\s+html\b|<(?:html|head|body|meta|style|div|table|tbody|tr|td|p|span|br|blockquote)(?=[\s/>]))",
+    re.I | re.S,
+)
 _TAGS = re.compile(r"<(?:script|style|head)\b[^>]*>.*?</(?:script|style|head)\s*>", re.S | re.I)
 _ANCHOR = re.compile(r"<a\b[^>]*href=[\"']([^\"']+)[\"'][^>]*>(.*?)</a>", re.S | re.I)
 # Ends lines at block/table cell boundaries so Alza/courier label/value rows stay separated.
@@ -44,7 +49,8 @@ def html_text(markup: str) -> tuple[str, list[dict]]:
             links.append({"text": html.unescape(label)[:80], "url": url[:500]})
         return label
 
-    markup = _TAGS.sub("", markup or "")
+    markup = re.sub(r"<!--.*?-->", "", markup or "", flags=re.S)
+    markup = _TAGS.sub("", markup)
     markup = re.sub(r"<(?:script|style|head)\b.*$", "", markup, flags=re.S | re.I)
     markup = _ANCHOR.sub(anchor, markup)
     markup = _BREAKS.sub("\n", markup)
@@ -75,7 +81,8 @@ def body_of(msg) -> tuple[str, list[dict], list[dict]]:
     links: list[dict] = []
     if markup:
         converted, links = html_text(markup)
-        text = text or converted
+        if not plain(text):
+            text = converted
     return text, links, attachments
 
 
@@ -176,17 +183,19 @@ def _gog_message_to_parcel_input(raw: dict, account: str, now: float) -> tuple[d
     )
     body_plain, body_html = _extract_gmail_payload(payload)
     # `gog` may also return top-level `body` / `text` / `html` fields depending on version.
-    if not body_plain and isinstance(raw.get("body"), str):
+    if not plain(body_plain) and isinstance(raw.get("body"), str):
         body_plain = raw["body"]
-    if not body_plain and isinstance(raw.get("text"), str):
+    if not plain(body_plain) and isinstance(raw.get("text"), str):
         body_plain = raw["text"]
     if not body_html and isinstance(raw.get("html"), str):
         body_html = raw["html"]
-    if body_plain:
-        full_text = plain(body_plain)
-    elif body_html:
+    if body_plain and _HTML_START.match(body_plain):
+        # gog can label HTML documents or fragments as top-level "body".
+        body_html, body_plain = body_plain, ''
+    full_text = plain(body_plain)
+    if not full_text and body_html:
         full_text = plain(html_text(body_html)[0])
-    else:
+    if not full_text:
         full_text = plain(str(msg.get("snippet") or raw.get("snippet") or ""))
 
     _disp, addr = email.utils.parseaddr(sender)

@@ -524,6 +524,7 @@
      "foxpost.hu"
     ],
     "subjects": [
+     "csomagod mar a raktarunkban van",
      "eloertesit",
      "meg nem adt",
      "hamarosan"
@@ -533,6 +534,7 @@
     {
      "kind": "waiting",
      "any": [
+      "csomagod mar a raktarunkban van",
       "meg nem adt",
       "eloertesit",
       "hamarosan"

@@ -274,23 +274,26 @@ def _parcel_key(parsed: dict) -> str:
     courier = parsed["courier"].lower()
     if parsed.get("parcel_id"):
         return f"{courier}:{places.fold(parsed['parcel_id'])}"
+    if parsed.get("ids"):
+        return f"{courier}:id:{places.fold(parsed['ids'][0])}"
     if parsed.get("code"):
         return f"{courier}:code:{parsed['code']}"
     if parsed.get("auth_code"):
         return f"{courier}:auth:{parsed['auth_code']}"
-    basis = f"{parsed['courier']}|{parsed.get('sender') or ''}|{parsed.get('locker') or ''}|{parsed.get('address') or ''}"
+    basis = f"{parsed['courier']}|{parsed.get('mail_id') or ''}|{parsed.get('sender') or ''}|{parsed.get('locker') or ''}|{parsed.get('address') or ''}"
     return f"{courier}:{hashlib.sha1(places.fold(basis).encode()).hexdigest()[:10]}"
 
 
 def _find_match(parcels_map: dict, parsed: dict) -> tuple[str | None, dict | None]:
-    """The parcel a mail is about: by the courier's parcel id first (Z-BOX follow-up, waiting ->
-    ready, collected), then by code, then the only open parcel of that courier for a collected mail
-    or an opening code that follows a pay-first mail."""
+    """Match by shared parcel identifiers or codes, never merely by being the only open parcel."""
     direct = _parcel_key(parsed)
-    if direct in parcels_map:
-        return direct, parcels_map[direct]
     courier = parsed["courier"]
     ids = {places.fold(i) for i in [parsed.get("parcel_id"), *(parsed.get("ids") or [])] if i}
+    if (parsed.get("parcel_id") or parsed.get("code") or parsed.get("auth_code") or parsed.get("mail_id")) and direct in parcels_map:
+        rec = parcels_map[direct]
+        theirs = {places.fold(i) for i in [rec.get("parcel_id") or rec.get("tracking"), *(rec.get("ids") or [])] if i}
+        if not (ids and theirs and not (ids & theirs)):
+            return direct, rec
     for key, rec in parcels_map.items():
         if rec.get("courier") != courier:
             continue
@@ -300,22 +303,16 @@ def _find_match(parcels_map: dict, parsed: dict) -> tuple[str | None, dict | Non
     for key, rec in parcels_map.items():
         if rec.get("courier") != courier:
             continue
+        theirs = {places.fold(i) for i in [rec.get("parcel_id") or rec.get("tracking"), *(rec.get("ids") or [])] if i}
+        if ids and theirs and not (ids & theirs):
+            continue
         if parsed.get("code") and rec.get("code") == parsed["code"]:
             return key, rec
         if parsed.get("auth_code") and rec.get("auth_code") == parsed["auth_code"]:
             return key, rec
     if parsed.get("parcel_id"):
         return None, None
-    open_same = [(k, r) for k, r in parcels_map.items()
-                 if r.get("courier") == courier and r.get("status") in ("ready", "ready_unpaid", "waiting")]
-    if len(open_same) == 1:
-        only_k, only_r = open_same[0]
-        if parsed["status"] == "collected":
-            return only_k, only_r
-        if parsed.get("kind") == "ready" and only_r.get("status") == "waiting":
-            return only_k, only_r
-        if parsed.get("kind") == "ready" and only_r.get("auth_code") and not only_r.get("code") and parsed.get("code"):
-            return only_k, only_r
+    # A sole open parcel is not evidence that an unidentifiable mail refers to it.
     return None, None
 
 
@@ -410,7 +407,8 @@ def _note_drift(state: dict, parsed: dict, message: dict, text: str, now: float)
 
 # ---- public API ---------------------------------------------------------------------------------
 
-def ingest(home: Path, message: dict, text: str, now: float | None = None, get=None, layouts: dict | None = None) -> dict | None:
+def ingest(home: Path, message: dict, text: str, now: float | None = None, get=None, layouts: dict | None = None,
+           force_reparse: bool = False) -> dict | None:
     """Processes one email. Idempotent on replay: never duplicates items, never invents codes.
     Returns the updated parcel record, or None if the email isn't a courier parcel mail."""
     now = time.time() if now is None else now
@@ -427,8 +425,36 @@ def ingest(home: Path, message: dict, text: str, now: float | None = None, get=N
     with _locked(home):
         state = load(home)
         parcels_map = state["parcels"]
+        if mail_id and not force_reparse:
+            # Retained evidence (including reconciled rows) can outlive the seen-ID cache.
+            # A different rendering of the same mail is not a new layout alert.
+            same_mail = next((r for r in parcels_map.values() if r.get('mail_id') == mail_id), None)
+            if same_mail is not None or mail_id in state['seen_mails']:
+                return dict(same_mail) if same_mail is not None else None
         key, existing = _find_match(parcels_map, parsed) if parsed.get("courier") else (None, None)
-        status = parsed["status"]
+        status = parsed['status']
+        if existing and existing.get('status') == 'superseded':
+            target = existing.get('superseded_by')
+            if target not in parcels_map:
+                return dict(existing)  # Keep the tombstone; do not revive it.
+            key, existing = target, parcels_map[target]
+        # An arrival can bridge a tracked waiting record and an existing ready record
+        # that only has the opening code. Require both independent identifiers.
+        if existing and existing.get('status') == 'waiting' and status in REMINDED and parsed.get('code'):
+            incoming_ids = {places.fold(i) for i in [parsed.get('parcel_id'), *(parsed.get('ids') or [])] if i}
+            waiting_ids = {places.fold(i) for i in [existing.get('parcel_id') or existing.get('tracking'), *(existing.get('ids') or [])] if i}
+            candidates = []
+            for other_key, other in parcels_map.items():
+                other_ids = {places.fold(i) for i in [other.get('parcel_id') or other.get('tracking'), *(other.get('ids') or [])] if i}
+                if (other_key != key and other.get('courier') == parsed['courier']
+                        and other.get('status') in REMINDED and other.get('code') == parsed['code']
+                        and (not other_ids or bool(other_ids & incoming_ids))):
+                    candidates.append((other_key, other))
+            if incoming_ids & waiting_ids and len(candidates) == 1 and not existing.get('item_id'):
+                existing.update({'status': 'superseded', 'superseded_by': candidates[0][0], 'superseded_at': now})
+                state.setdefault('layout_log', []).append({'at': now, 'courier': parsed['courier'],
+                    'words': 'Waiting record superseded by the matching ready parcel using tracking and opening code.'})
+                key, existing = candidates[0]
         if status == "unreadable" and existing is not None and parsed.get("kind") in REMINDED:
             # A follow-up that lacks what its parcel already has (a Z-BOX opening code mail without the deadline).
             merged = {**existing, **{k: v for k, v in parsed.items() if v not in (None, "", [], False)}}
@@ -439,12 +465,16 @@ def ingest(home: Path, message: dict, text: str, now: float | None = None, get=N
             state["seen_mails"].append(mail_id)
 
         if status == "unreadable":
-            _note_drift(state, parsed, message, text, now)
             ukey = "unreadable:" + hashlib.sha1(f"{mail_id}|{parsed['fingerprint']}|{parsed.get('subject')}".encode()).hexdigest()[:12]
-            record = dict(parcels_map.get(ukey) or {})
+            if ukey in parcels_map:
+                return dict(parcels_map[ukey])
+            _note_drift(state, parsed, message, text, now)
+            record = {}
             record.update({"key": ukey, "courier": parsed["courier"], "status": "unreadable", "subject": parsed.get("subject"),
                            "received": parsed.get("date"), "fingerprint": parsed["fingerprint"], "mail_id": mail_id,
                            "missing": parsed.get("missing") or [], "updated_at": now})
+            record['evidence'] = {'message': {k: message[k] for k in ('id', 'address', 'from', 'date', 'subject') if k in message},
+                                  'text': engine.prepare(text)[:KEEP_TEXT]}
             parcels_map[ukey] = record
             _save(home, state)
             return dict(record)
@@ -462,6 +492,17 @@ def ingest(home: Path, message: dict, text: str, now: float | None = None, get=N
 
         if key is None:
             key = _parcel_key(parsed)
+            if key in parcels_map:
+                # _find_match rejected the existing record: never overwrite it just
+                # because the derived storage key happens to collide.
+                base = key + ':collision:' + hashlib.sha256(
+                    json.dumps(parsed, sort_keys=True, ensure_ascii=False, default=str).encode()
+                ).hexdigest()[:12]
+                key = base
+                suffix = 1
+                while key in parcels_map:
+                    key = f'{base}:{suffix}'
+                    suffix += 1
         record = dict(existing or {})
         was = record.get("status")
         record["key"] = key

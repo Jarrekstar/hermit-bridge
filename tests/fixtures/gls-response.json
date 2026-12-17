@@ -1,0 +1,295 @@
+{
+  "descriptor": {
+    "id": "gls-deliverypoint",
+    "courier": "GLS",
+    "mail_type": "parcel to a GLS DeliveryPoint (locker / shop): planned or ready",
+    "about": "Only the planned-delivery layout has been seen for real; the ready layout's labels are a guess.",
+    "match": {
+      "senders": [
+        "gls-hungary.com",
+        "gls-hungary.hu",
+        "gls-group.eu",
+        "gls-group.com",
+        "gls-group.net"
+      ],
+      "subjects": [
+        "atadopont",
+        "deliverypoint",
+        "csomag",
+        "parcel"
+      ]
+    },
+    "kinds": [
+      {
+        "kind": "collected",
+        "any": [
+          "sikeresen atvette",
+          "atvetel megtortent",
+          "has been (?:collected|picked up)"
+        ]
+      },
+      {
+        "kind": "ready",
+        "any": [
+          "(?:nyitokod|atveteli kod)\\w{0,4}\\s*:",
+          "atveheto",
+          "megerkezett",
+          "gls automata\\w{0,4}\\s*:",
+          "gls parcel locker\\w{0,4}\\s*:"
+        ],
+        "none": [
+          "tervezett kezbesites",
+          "kezbesites varhato"
+        ]
+      },
+      {
+        "kind": "waiting",
+        "any": [
+          "tervezett kezbesites",
+          "kezbesites varhato",
+          "delivery planned",
+          "uton van",
+          "erkezik"
+        ]
+      }
+    ],
+    "required": {
+      "ready": [
+        "code",
+        "locker",
+        "deadline"
+      ]
+    },
+    "fields": {
+      "sender": {
+        "strategy": "first_of",
+        "options": [
+          {
+            "strategy": "next_nonblank",
+            "labels": [
+              "Feladó",
+              "Sender"
+            ]
+          },
+          {
+            "strategy": "same_line",
+            "labels": [
+              "Feladó",
+              "Sender"
+            ]
+          }
+        ],
+        "constraint": {
+          "type": "text",
+          "max": 60
+        }
+      },
+      "parcel_id": {
+        "strategy": "first_of",
+        "options": [
+          {
+            "strategy": "next_nonblank",
+            "labels": [
+              "Csomagszám",
+              "Parcel number"
+            ]
+          },
+          {
+            "strategy": "same_line",
+            "labels": [
+              "Csomagszám",
+              "Parcel number"
+            ]
+          }
+        ],
+        "constraint": {
+          "type": "id",
+          "min": 5,
+          "max": 32
+        }
+      },
+      "locker": {
+        "strategy": "first_of",
+        "options": [
+          {
+            "strategy": "next_nonblank",
+            "labels": [
+              "GLS Automata",
+              "GLS Parcel Locker",
+              "GLS Átadópont",
+              "GLS DeliveryPoint",
+              "Átvételi pont"
+            ]
+          },
+          {
+            "strategy": "same_line",
+            "labels": [
+              "GLS Automata",
+              "GLS Parcel Locker",
+              "GLS Átadópont",
+              "Csomagautomata",
+              "Átvételi pont"
+            ]
+          }
+        ],
+        "constraint": {
+          "type": "text",
+          "max": 90
+        }
+      },
+      "address": {
+        "strategy": "first_of",
+        "options": [
+          {
+            "strategy": "next_nonblank",
+            "labels": [
+              "GLS Automata",
+              "GLS Parcel Locker",
+              "GLS Átadópont",
+              "GLS DeliveryPoint",
+              "Átvételi pont"
+            ],
+            "skip": 1
+          },
+          {
+            "strategy": "same_line",
+            "labels": [
+              "Cím",
+              "Address"
+            ]
+          }
+        ],
+        "constraint": {
+          "type": "text",
+          "max": 120,
+          "pattern": "^\\d{4}\\b"
+        },
+        "clean": [
+          "hu_address"
+        ]
+      },
+      "cod": {
+        "strategy": "first_of",
+        "options": [
+          {
+            "strategy": "next_nonblank",
+            "labels": [
+              "Utánvét összege",
+              "Utánvét"
+            ]
+          },
+          {
+            "strategy": "same_line",
+            "labels": [
+              "Utánvét összege",
+              "Utánvét",
+              "COD amount"
+            ]
+          }
+        ],
+        "constraint": {
+          "type": "money",
+          "currency": "Ft",
+          "paid": [
+            "kifizetve",
+            "\\bfizetve\\b",
+            "\\bpaid\\b",
+            "rendezve"
+          ]
+        }
+      },
+      "planned": {
+        "strategy": "first_of",
+        "options": [
+          {
+            "strategy": "next_nonblank",
+            "labels": [
+              "Tervezett kézbesítés",
+              "Planned delivery"
+            ]
+          },
+          {
+            "strategy": "same_line",
+            "labels": [
+              "Tervezett kézbesítés",
+              "Planned delivery"
+            ]
+          }
+        ],
+        "constraint": {
+          "type": "date",
+          "formats": [
+            "iso",
+            "hu",
+            "md"
+          ],
+          "date_only": true
+        }
+      },
+      "code": {
+        "strategy": "first_of",
+        "options": [
+          {
+            "strategy": "same_line",
+            "labels": [
+              "Nyitókód",
+              "Átvételi kód",
+              "Opening code"
+            ]
+          },
+          {
+            "strategy": "next_nonblank",
+            "labels": [
+              "Nyitókód",
+              "Átvételi kód",
+              "Opening code"
+            ]
+          }
+        ],
+        "constraint": {
+          "type": "code",
+          "min": 4,
+          "max": 12,
+          "charset": "alnum"
+        }
+      },
+      "deadline": {
+        "strategy": "first_of",
+        "options": [
+          {
+            "strategy": "same_line",
+            "labels": [
+              "Átvételi határidő",
+              "Átvehető",
+              "Pickup deadline"
+            ]
+          },
+          {
+            "strategy": "next_nonblank",
+            "labels": [
+              "Átvételi határidő",
+              "Átvehető",
+              "Pick-up deadline"
+            ]
+          }
+        ],
+        "constraint": {
+          "type": "date",
+          "formats": [
+            "iso",
+            "hu",
+            "md"
+          ],
+          "max_days_ahead": 60
+        }
+      }
+    }
+  },
+  "expect": {
+    "status": "ready",
+    "code": "654321",
+    "auth_code": null,
+    "deadline": "2026-12-23 00:00",
+    "locker": "Mintaváros Teszt tér 1"
+  }
+}

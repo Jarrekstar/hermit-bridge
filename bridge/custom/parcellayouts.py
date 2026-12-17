@@ -821,6 +821,13 @@ def read(layouts: dict, message: dict, text: str, now: float | None = None) -> d
 
     def drift(d: dict | None, kind: str | None, missing: list[str], parsed: dict | None = None) -> dict | None:
         words = (d or {}).get("drift_words") or common.get("drift_words") or []
+        subject_folded = fold(subject)
+        address = sender_address(msg)
+        # Known non-pickup correspondence, only when no parcel stage was recognised.
+        if kind is None and _sender_ok(address, ["foxpost.hu"]) and subject_folded.strip() == "a csomagkuldes teljesult" and re.search(r"velemen|ertekel", folded_all):
+            return None
+        if kind is None and _sender_ok(address, ["alza.hu", "alza.cz", "alza.sk", "alza.de", "alza.at"]) and re.match(r"^mar dolgozunk rajta\.", subject_folded):
+            return None
         hits = {p for p in words if _rx(p).search(folded_all)}
         if kind is None and (len(hits) < 2 or message.get("bulk")):
             return None   # a newsletter or an unrelated mail from the courier: not drift
@@ -840,6 +847,12 @@ def read(layouts: dict, message: dict, text: str, now: float | None = None) -> d
     if kind is None:
         return drift(descriptor, None, [])
 
+    if descriptor['id'] == 'alza-box':
+        # Forwarded plain text can collapse the three table columns into two rows.
+        body = re.sub(r'(?im)^[ \t]*Kód az átvételhez +A fizetendő összeg +Az átvétel határideje *\n'
+                      r' *(\d{3} \d{3}) +(Kifizetve|[\d .,]+ Ft) +(\w+ +\d{1,2}\.\d{1,2}\. +\d\d:\d\d) *$',
+                      r'Kód az átvételhez\nA fizetendő összeg\nAz átvétel határideje\n\1\n\2\n\3', body)
+        body = re.sub(r'(a\(z\) [^\n]{1,80})\n *([^\n]{1,80} AlzaBoxba)', r'\1 \2', body)
     mail = _Mail(body)
     out = _empty(descriptor["courier"])
     out.update(base)
@@ -859,6 +872,11 @@ def read(layouts: dict, message: dict, text: str, now: float | None = None) -> d
     for name, value in (descriptor.get("defaults") or {}).items():
         out[name] = out.get(name) or value
     ids = []
+    if descriptor['id'] == 'gls-deliverypoint' and not got.get('parcel_id'):
+        # The placement template uses prose, not the planning template's label.
+        placement = re.fullmatch(r'ertesites a (\d{10}) szamu csomag gls automataba helyezeserol', fold(subject))
+        if placement and f"{placement[1]} szamu csomagodat elhelyeztuk" in fold(body):
+            got['parcel_id'] = [placement[1]]
     if got.get("parcel_id"):
         out["parcel_id"] = got["parcel_id"][0]
         ids.append(out["parcel_id"])
